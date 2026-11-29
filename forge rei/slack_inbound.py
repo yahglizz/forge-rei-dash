@@ -466,18 +466,36 @@ def _turn(chat, agent_id, text, post, user=""):
             agents_history, stored, hist = None, [], list(sess["history"])
         me = threading.current_thread()
         name, me.name = me.name, agent_id
-        out, recorded = None, False
-        try:
-            import agent_gateway
-            if agent_gateway.is_owner(user):
-                out = agent_gateway.chat_local(agent_id, text, "slack", history=None if stored else hist)
-                recorded = out is not None
-        except Exception:  # noqa: BLE001 — the old path still answers
+        out, recorded, owner = None, False, False
+
+        def old_path():
+            nonlocal recorded
             out = None
-        try:
+            try:
+                import agent_gateway
+                if owner:
+                    out = agent_gateway.chat_local(agent_id, text, "slack", history=None if stored else hist)
+                    recorded = out is not None
+            except Exception:  # noqa: BLE001 — the old path still answers
+                out = None
             if out is None:
                 import telegram_agent
                 out = telegram_agent.chat(agent_id, text, hist, chat) or {}
+            return out
+
+        try:
+            try:
+                import agent_gateway
+                owner = agent_gateway.is_owner(user)
+            except Exception:  # noqa: BLE001
+                owner = False
+            if agent_id == "solomon" and owner:   # Grok seam; FORGE_DAYCARE_LLM=claude = old_path() as before
+                import agents_hub
+                import grok_actions
+                out = grok_actions.owner_chat(lambda: agents_hub._director_system("solomon"), text, old_path,
+                                              agents_hub._history_block(hist))
+            else:
+                out = old_path()
         except Exception as e:  # noqa: BLE001
             out = {"reply": f"({agent_id.title()} hit an error: {type(e).__name__})", "error": True}
         finally:

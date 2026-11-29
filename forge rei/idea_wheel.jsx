@@ -175,7 +175,7 @@ function IwResult({ idea, kitReady, busy, onAction, exhausted, onRelax, fromHist
         <button className="btn" onClick={act("building")} aria-disabled={busyAny} disabled={idea.status === "building"}>Mark Building</button>
         <button className="btn" onClick={act("posted")} aria-disabled={busyAny} disabled={idea.status === "posted"}>Mark Posted</button>
         <button className="btn" onClick={act("brief")} aria-disabled={busyAny}>Copy Build Brief</button>
-        <button className="btn" onClick={act("agent")} aria-disabled={busyAny} aria-haspopup="dialog" data-iw-agent-trigger="">Claude + Codex Prompt</button>
+        <button className="btn" onClick={act("agent")} aria-disabled={busyAny} aria-haspopup="dialog" data-iw-agent-trigger="">Claude + Codex + Grokbot Prompt</button>
         <button className="btn" onClick={act("today")} aria-disabled={busyAny}>Plan for Today</button>
       </div>
     </section>
@@ -426,9 +426,12 @@ function IwKitPanel({ idea, kit, brief, onKit, busy }) {
   );
 }
 
-// Claude + Codex Prompt modal. Reuses the shared .dc-modal-* shell from styles.css.
+// Claude + Codex + Grokbot Prompt modal. Reuses the shared .dc-modal-* shell from styles.css.
+function iwOk(v) { return v === true ? "ok" : v === false ? "down" : "unknown"; }
 function IwAgentModal({ data, busy, msg, onClose, onCopy, onRemix }) {
   const layerRef = useRefIw(null);
+  const [gb, setGb] = useStateIw(null);
+  useEffectIw(() => { window.apiGet("/api/grokbot/status").then(setGb).catch(() => {}); }, []);
   useEffectIw(() => {
     const layer = layerRef.current;
     const first = layer && layer.querySelector("[data-iw-autofocus]");
@@ -454,8 +457,9 @@ function IwAgentModal({ data, busy, msg, onClose, onCopy, onRemix }) {
       <div className="card dc-modal iw-agent-modal">
         <div className="dc-modal-head">
           <div>
-            <div className="card-title" id="iw-agent-title">Claude + Codex Prompt</div>
-            <div className="faint">Claude Code = main builder · Codex = UI person. Paste the same prompt into both.</div>
+            <div className="card-title" id="iw-agent-title">Claude + Codex + Grokbot Prompt</div>
+            <div className="faint">Claude Code = main builder · Codex = UI person · Grokbot = daycare parent + payments desk (drafts only). Paste the same prompt into the builders.</div>
+            {gb && <div className="faint mono" data-iw-grok="" role="status">Grokbot: grok {iwOk(gb.grok && gb.grok.ok)} · stripe {iwOk(gb.stripe && gb.stripe.atob)} · mode {gb.mode}</div>}
           </div>
           <button onClick={onClose} aria-label="Close">✕</button>
         </div>
@@ -577,14 +581,14 @@ function AgencyIdeaWheel() {
     else setTimeout(() => finishSpin(res), IW_DURATION + 250); // transitionend can be skipped in background tabs
   }
 
-  // Claude + Codex Prompt: GET /api/ideawheel/agentprompt (deterministic; remix rerolls only the Design DNA).
+  // Claude + Codex + Grokbot Prompt: GET /api/ideawheel/agentprompt (deterministic; remix rerolls only the Design DNA).
   async function loadAgent(remix) {
     if (!idea) return;
     setAgentBusy(true); setAgentMsg("");
     try {
       const r = await window.apiGet("/api/ideawheel/agentprompt?id=" + idea.id + "&remix=" + remix);
       setAgent(r);
-      setAnnounce("Claude + Codex prompt ready: remix " + r.remix + ", " + r.dna.mechanicLabel + ".");
+      setAnnounce("Claude + Codex + Grokbot prompt ready: remix " + r.remix + ", " + r.dna.mechanicLabel + ".");
     } catch (e) { setAgentMsg("Couldn't build the prompt: " + e.message); }
     setAgentBusy(false);
   }

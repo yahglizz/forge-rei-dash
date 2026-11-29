@@ -1,0 +1,163 @@
+"""Grokbot status: one read-only, cached (30 s) answer to "is the daycare bot stack healthy?".
+
+GET /api/grokbot/status -> status(). Every probe is wrapped, so it never raises, and it never
+returns a secret: only booleans, short detail strings and an ISO timestamp. Probes are read-only
+(Stripe GET /balance, one GHL contacts read, in-memory/on-disk presence checks). daycare_llm is
+imported lazily, so this works before and after that module lands.
+
+install_alert_hook() makes a Grok -> Claude fallback post ONE line an hour to the daycare chat.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from datetime import datetime, timezone
+
+_TTL = 30.0
+_LOCK = threading.Lock()
+_CACHE: dict = {"at": 0.0, "val": None}
+_ALERT: dict = {"at": 0.0}
+ALERT_EVERY = 3600.0
+_NO_LLM = "daycare_llm not installed"
+
+
+def _try(fn, default=None):
+    try:
+        return fn()
+    except Exception:  # noqa: BLE001 — a probe must never take the endpoint down
+        return default
+
+
+def _llm():
+    try:
+        import daycare_llm
+        return daycare_llm
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _health() -> dict:
+    m = _llm()
+    return (_try(lambda: m.health(), None) or {}) if m else {}
+
+
+def _stripe() -> dict:
+    """ATOB and AMT are probed separately. If both resolve to the same key (the current
+    key_for_location behaviour), one balance read covers both and detail says so."""
+    out = {"atob": None, "amt": None, "detail": "not checked"}
+    try:
+        import daycare_fees
+        import stripe_io
+        keys, res = {}, {}
+        for name, loc in (("atob", daycare_fees.ATOB), ("amt", daycare_fees.AMT)):
+            try:
+                keys[name] = stripe_io.key_for_location(loc)
+            except stripe_io.StripeError as e:
+                res[name] = (False, e.message)
+        shared = "atob" in keys and "amt" in keys and keys["atob"] == keys["amt"]
+        done: dict = {}
+        for name, key in keys.items():
+            if key in done:
+                res[name] = done[key]
+                continue
+            try:
+                stripe_io._req("GET", "/balance", key=key)
+                done[key] = res[name] = (True, "ok")
+            except stripe_io.StripeError as e:
+                done[key] = res[name] = (False, e.message)
+        for name in ("atob", "amt"):
+            out[name] = res[name][0] if name in res else None
+        bad = [f"{n.upper()}: {res[n][1]}" for n in ("atob", "amt") if n in res and not res[n][0]]
+        out["detail"] = "; ".join(bad) or "ok"
+        if shared:
+            out["detail"] += " | AMT shares the ATOB Stripe key (no separate AMT key); never send AMT pay links"
+    except Exception as e:  # noqa: BLE001
+        out["detail"] = "stripe probe failed: " + type(e).__name__
+    return out
+
+
+def _ghl(client):
+    if client is None:
+        return None
+    import daycare_ghl
+    h = daycare_ghl.health(client)
+    return bool(h.get("connected"))
+
+
+def _supabase():
+    import daycare_supabase
+    return bool(daycare_supabase.load_config().configured)   # config present; no live ping exists
+
+
+def _slack():
+    import os
+    if os.environ.get("FORGE_SLACK", "0") == "0":
+        return None
+    import slack_io
+    return bool(slack_io.status().get("connected"))
+
+
+def _brain():
+    import brain_io
+    return bool(brain_io.available())
+
+
+def _claude():
+    import forge_heartbeat
+    return bool(forge_heartbeat.ai_health().get("ok"))
+
+
+def status(ghl_client=None, fresh: bool = False) -> dict:
+    """Aggregated status. `ghl_client` = the daycare GHLClient (the route passes it); None -> ghl null."""
+    now = time.time()
+    with _LOCK:
+        if not fresh and _CACHE["val"] and now - _CACHE["at"] < _TTL:
+            return _CACHE["val"]
+    h = _health()
+    m = _llm()
+    out = {
+        "mode": _try(lambda: str(m.mode()), "unknown") if m else "not installed",
+        "grok": h.get("grok") or {"ok": False, "detail": _NO_LLM},
+        "stripe": _try(_stripe, {"atob": None, "amt": None, "detail": "probe failed"}),
+        "ghl": _try(lambda: _ghl(ghl_client)),
+        "supabase": _try(_supabase),
+        "slack": _try(_slack),
+        "brain": _try(_brain),
+        "claude": _try(_claude),
+        "fallbacks24h": h.get("fallbacks_24h"),
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    with _LOCK:
+        _CACHE.update(at=now, val=out)
+    return out
+
+
+def _on_fallback(reason="", *_a, **_k):
+    """Fallback hook: one deduped (1/hour) daycare-chat line. Never raises."""
+    try:
+        now = time.time()
+        with _LOCK:
+            if now - _ALERT["at"] < ALERT_EVERY:
+                return False
+            _ALERT["at"] = now
+        if isinstance(reason, dict):   # hook arg shape is not pinned: accept a string or an event dict
+            reason = reason.get("reason") or reason.get("detail") or reason.get("error")
+        text = " ".join(str(reason or "unknown").split())[:160]
+        import telegram_io
+        telegram_io.send_biz(
+            "daycare", f"Grok bot down, Claude took over: {text}. Needs you: log Grok back in.")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def install_alert_hook() -> bool:
+    """Point daycare_llm.on_fallback at the deduped alert. False (no-op) if daycare_llm is missing."""
+    m = _llm()
+    if m is None:
+        return False
+    try:
+        m.on_fallback = _on_fallback
+        return True
+    except Exception:  # noqa: BLE001
+        return False

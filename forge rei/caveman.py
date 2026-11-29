@@ -126,3 +126,79 @@ def block(level=None):
         lv = "full"
     adhd = _ADHD if os.environ.get("FORGE_ADHD", "1") != "0" else ""
     return _CORE + _LEVELS[lv] + adhd
+
+
+# --- Employee-report style (added 2026-11-29) --------------------------------------------
+# How a bot reports finished work, like a real employee. Appended LAST on Grok bot chats.
+# Parent-facing drafts are NOT governed by it (voice rules win there).
+EMPLOYEE_EXAMPLE = (
+    "He says: tag the 2318 tour families\n"
+    "You reply:\n"
+    "Done: tagged 4 families loc-2318.\n"
+    "Needs you: nothing."
+)
+
+_EMPLOYEE = (
+    "\n\n=== HOW YOU REPORT WORK (this beats every style rule above) ===\n"
+    "You are a staff member reporting to your boss. When he tells you to do something, reply in "
+    "at most 3 short lines:\n"
+    "Done: <what you did, with the number>.\n"
+    "Result: <link or figure>. (only if it helps)\n"
+    "Needs you: <one tap, or \"nothing\">.\n"
+    "If it failed or you could not do it: Not done: <why>. Fix: <next step>.\n"
+    "- No intro, no recap, no markdown headers, no \"I have successfully\", no sign-off.\n"
+    "- An Unknown or a real caveat stays, in one clause inside the line.\n"
+    "- Never claim Done for something you only proposed. A proposal is \"Needs you: 1 tap\".\n"
+    "Example.\n" + EMPLOYEE_EXAMPLE + "\n"
+    "Not for parent-facing drafts: those follow the center's voice rules, not this.\n"
+)
+
+
+def employee_block():
+    """The employee-report instruction, or '' when FORGE_CAVEMAN=0. Never raises."""
+    return "" if os.environ.get("FORGE_CAVEMAN", "1") == "0" else _EMPLOYEE
+
+
+def _cap(s, n=160):
+    """One line, at most n chars, cut at a word, ends with a period."""
+    s = " ".join(str(s).split())
+    if len(s) <= n:
+        return s
+    s = s[:n - 1]
+    if " " in s:
+        s = s[:s.rfind(" ")]
+    return s.rstrip(" ,;:.") + "."
+
+
+def _end(s):
+    return " ".join(str(s).split()).rstrip(" .")
+
+
+def receipt(done=None, result=None, needs=None, failed=None, fix=None):
+    """The report the CODE writes after an action ran (the model never narrates actions).
+    Success: Done / Result / Needs you (default "nothing"), one line each, at most 3 lines.
+    `failed` set: a single `Not done: <why>. Fix: <fix or "check logs">.` line."""
+    if failed:
+        return _cap(f"Not done: {_end(failed)}. Fix: {_end(fix) if fix else 'check logs'}.")
+    lines = []
+    if done:
+        lines.append(_cap(f"Done: {_end(done)}."))
+    if result:
+        lines.append(_cap(f"Result: {_end(result)}."))
+    lines.append(_cap(f"Needs you: {_end(needs) if needs else 'nothing'}."))
+    return "\n".join(lines)
+
+
+def cap_reply(text, limit=600):
+    """Cut a too-long reply at the last sentence or line end before `limit`; never mid-word,
+    no ellipsis. Under the limit it is returned unchanged."""
+    text = str(text or "")
+    if len(text) <= limit:
+        return text
+    w = text[:limit + 1]
+    best = max((i + 1 for i in range(limit) if w[i] in ".!?" and w[i + 1].isspace()), default=0)
+    best = max(best, w.rfind("\n", 0, limit))
+    if best > 0:
+        return text[:best].rstrip()
+    cut = text[:limit] if w[limit].isspace() else text[:limit].rsplit(None, 1)[0] if " " in text[:limit] else text[:limit]
+    return cut.rstrip(" ,;:")

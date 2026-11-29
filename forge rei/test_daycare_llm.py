@@ -1,0 +1,223 @@
+"""Self-check for daycare_llm: mode parsing, claude/shadow/grok routing, fallbacks, strip_stop,
+the Grok transport (subprocess mocked), health(). No network, no browser, no Claude.
+Run: python3 test_daycare_llm.py"""
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from unittest import mock
+
+os.environ["FORGE_UNDER_TEST"] = "1"
+import daycare_llm as dl
+import review_agent
+
+CLAUDE = '{"action": "draft", "draft": "claude text"}'
+
+
+def setmode(m):
+    if m is None:
+        os.environ.pop("FORGE_DAYCARE_LLM", None)
+    else:
+        os.environ["FORGE_DAYCARE_LLM"] = m
+
+
+def fake_claude(calls):
+    def f(key, system, user, **kw):
+        calls.append((key, system, user, kw))
+        return CLAUDE
+    return f
+
+
+def run(tag, fn):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001
+        print(f"FAIL {tag}: {type(e).__name__}: {e}")
+        sys.exit(1)
+    print(f"ok {tag}")
+
+
+def t_mode():
+    setmode(None)
+    assert dl.mode() == "claude"
+    for raw, want in (("claude", "claude"), ("SHADOW", "shadow"), (" grok ", "grok"), ("gemini", "claude"), ("", "claude")):
+        setmode(raw)
+        assert dl.mode() == want, (raw, dl.mode())
+    setmode(None)
+
+
+def t_claude_never_touches_grok():
+    setmode("claude")
+    calls = []
+    with mock.patch.object(review_agent, "_claude", fake_claude(calls)), \
+         mock.patch.object(dl, "_grok_ask", side_effect=AssertionError("grok called")), \
+         mock.patch.object(dl, "_key", return_value="k"), \
+         mock.patch.object(subprocess, "run", side_effect=AssertionError("subprocess called")):
+        out = dl.draft("sys", "usr", max_tokens=700, model="claude-sonnet-5-5", key="k")
+        assert out == CLAUDE
+        assert dl.chat("sys", "usr") == CLAUDE
+    # byte-identical call shape to today's daycare_replies call (effort left at _claude's own "low")
+    assert calls[0] == ("k", "sys", "usr", {"max_tokens": 700, "model": "claude-sonnet-5-5", "effort": "low"}), calls[0]
+
+
+def t_shadow():
+    setmode("shadow")
+    calls = []
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "shadow.jsonl"
+        with mock.patch.object(dl, "SHADOW_FILE", path), mock.patch.object(dl.forge_atomic, "guard_state_path", lambda p: p), \
+             mock.patch.object(review_agent, "_claude", fake_claude(calls)), \
+             mock.patch.object(dl, "_grok_ask", return_value="GROK TEXT"):
+            out = dl.draft("sys", "usr", key="k", bot="parents")
+            assert out == CLAUDE and "GROK" not in out
+            for _ in range(40):
+                if path.exists() and path.read_text().strip():
+                    break
+                time.sleep(0.05)
+            import json
+            row = json.loads(path.read_text().splitlines()[0])
+        assert row["claude_text"] == CLAUDE and row["grok_text"] == "GROK TEXT" and row["bot"] == "parents"
+        assert row["user_len"] == 3 and row["err"] == "" and "grok_ms" in row and "ts" in row
+        # a Grok failure in shadow never reaches the caller and is not a fallback
+        before = dl.health()["fallbacks_24h"]
+        with mock.patch.object(dl, "SHADOW_FILE", Path(d) / "s2.jsonl"), mock.patch.object(dl.forge_atomic, "guard_state_path", lambda p: p), \
+             mock.patch.object(review_agent, "_claude", fake_claude(calls)), \
+             mock.patch.object(dl, "_grok_ask", side_effect=dl.GrokLoggedOut("wall")):
+            assert dl.draft("s", "u", key="k") == CLAUDE
+            time.sleep(0.3)
+        assert dl.health()["fallbacks_24h"] == before
+    setmode(None)
+
+
+def t_grok_fallback():
+    setmode("grok")
+    seen = []
+    dl.on_fallback = seen.append
+    cases = [RuntimeError("boom"), TimeoutError("slow"), dl.GrokLoggedOut("wall"), None, "", "   "]
+    try:
+        for c in cases:
+            calls = []
+            n = len(dl.events())
+            if isinstance(c, Exception):
+                g = mock.patch.object(dl, "_grok_ask", side_effect=c)
+            else:   # empty / None text from Grok must also fall back
+                g = mock.patch.object(dl, "_grok_ask", return_value=c)
+            with g, mock.patch.object(review_agent, "_claude", fake_claude(calls)):
+                out = dl.draft("sys", "usr", key="k", bot="parents")
+            assert out == CLAUDE and len(calls) == 1, (c, out)
+            assert len(seen) == cases.index(c) + 1, (c, seen)
+            assert dl.events()[-1]["kind"] == "fallback" and dl.events()[-1]["bot"] == "parents"
+        # grok success: no Claude call, no fallback
+        calls, k = [], len(seen)
+        with mock.patch.object(dl, "_grok_ask", return_value="  grok says hi "), \
+             mock.patch.object(review_agent, "_claude", fake_claude(calls)):
+            assert dl.draft("s", "u", key="k") == "grok says hi" and not calls and len(seen) == k
+        # a hook that raises must not break the reply
+        dl.on_fallback = mock.Mock(side_effect=RuntimeError("hook down"))
+        with mock.patch.object(dl, "_grok_ask", side_effect=RuntimeError("x")), \
+             mock.patch.object(review_agent, "_claude", fake_claude([])):
+            with mock.patch.object(dl, "_key", return_value="k"):
+                assert dl.chat("s", "u") == CLAUDE
+        assert dl.health()["fallbacks_24h"] >= len(cases)
+    finally:
+        dl.on_fallback = None
+        setmode(None)
+
+
+def t_strip_stop():
+    s = dl.strip_stop
+    assert s("Hi Sarah! We'd love to show you around. Reply STOP to opt out.") == "Hi Sarah! We'd love to show you around."
+    assert s("Tour Monday works. Text STOP to unsubscribe") == "Tour Monday works."
+    assert s("Hello. (Reply \"STOP\" any time)") == "Hello."
+    assert s("Please stop by Monday, we reply fast.") == "Please stop by Monday, we reply fast."
+    assert s("") == "" and s(None) == ""
+
+
+def t_grok_transport():
+    ok = "noise\n<<<GROK_REPLY\nhello parent\nsecond line\nGROK_REPLY>>>\n"
+    seen = {}
+
+    def fake_run(cmd, input=None, text=None, capture_output=None, timeout=None, env=None):
+        seen.update(cmd=cmd, input=input, timeout=timeout, bu=env["BU_NAME"])
+        return subprocess.CompletedProcess(cmd, seen.get("rc", 0), stdout=seen.get("out", ok), stderr="err")
+    os.environ["FORGE_GROK_URL_PARENTS"] = "https://grok.com/c/abc"
+    with mock.patch.object(subprocess, "run", fake_run):
+        assert dl._grok_ask("SYS", 'USR "q"', "parents", timeout=30) == "hello parent\nsecond line"
+        assert seen["cmd"] == ["browser-harness"] and seen["bu"] == "grok-parents" and seen["timeout"] == 90
+        assert "https://grok.com/c/abc" in seen["input"] and "SYS\\n\\n---\\n\\nUSR" in seen["input"]
+        compile(seen["input"], "<script>", "exec")                       # the generated script is valid Python
+        seen["out"] = "GROK_LOGGED_OUT\n"
+        try:
+            dl._grok_ask("s", "u", "parents", timeout=5)
+            assert False
+        except dl.GrokLoggedOut:
+            pass
+        seen["out"] = "GROK_TIMEOUT\n"
+        try:
+            dl._grok_ask("s", "u", "parents", timeout=5)
+            assert False
+        except TimeoutError:
+            pass
+        seen.update(out="", rc=1)
+        try:
+            dl._grok_ask("s", "u", "parents", timeout=5)
+            assert False
+        except RuntimeError:
+            pass
+        seen.update(rc=0, out="nothing useful\n")
+        try:
+            dl._grok_ask("s", "u", "parents", timeout=5)
+            assert False
+        except RuntimeError:
+            pass
+    with mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("browser-harness", 1)):
+        try:
+            dl._grok_ask("s", "u", "parents", timeout=1)
+            assert False
+        except subprocess.TimeoutExpired:
+            pass
+        # and a harness timeout in grok mode falls back to Claude
+        setmode("grok")
+        try:
+            with mock.patch.object(review_agent, "_claude", fake_claude([])):
+                assert dl.draft("s", "u", key="k") == CLAUDE
+        finally:
+            setmode(None)
+    os.environ.pop("FORGE_GROK_URL_PARENTS", None)
+
+
+def t_health():
+    setmode(None)
+    h = dl.health()
+    assert h["mode"] == "claude" and h["grok"]["ok"] is False and h["grok"]["bots"] == {}
+    setmode("grok")
+    try:
+        dl._PROBES.clear()
+        with mock.patch.object(dl, "_probe", side_effect=RuntimeError("no chrome")), \
+             mock.patch.object(dl, "_key", side_effect=RuntimeError("no key")):
+            h = dl.health()
+        assert h["mode"] == "grok" and h["grok"]["ok"] is False and h["grok"]["bots"] == {"parents": False, "owner": False}
+        assert h["claude"] is False and isinstance(h["fallbacks_24h"], int)
+        dl._PROBES.clear()
+        with mock.patch.object(dl, "_probe", return_value=(True, "ok")), mock.patch.object(dl, "_key", return_value="k"):
+            h = dl.health()
+        assert h["grok"]["ok"] is True and h["grok"]["bots"] == {"parents": True, "owner": True} and h["claude"] is True
+        # _probe parsing, subprocess mocked
+        dl._PROBES.clear()
+        with mock.patch.object(dl, "_harness", return_value='PROBE {"composer": false, "login": true}\n'):
+            assert dl._probe("parents") == (False, "logged out")
+        with mock.patch.object(dl, "_harness", return_value='PROBE {"composer": true, "login": false}\n'):
+            assert dl._probe("parents") == (True, "ok")
+    finally:
+        dl._PROBES.clear()
+        setmode(None)
+
+
+for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_claude_never_touches_grok),
+                 ("shadow returns claude, logs grok", t_shadow), ("grok falls back to claude + hook", t_grok_fallback),
+                 ("strip_stop", t_strip_stop), ("grok transport (mocked)", t_grok_transport),
+                 ("health never raises", t_health)):
+    run(name, fn)
+print("daycare_llm OK")

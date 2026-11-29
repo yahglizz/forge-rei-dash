@@ -1,0 +1,25 @@
+# Grokbot browser host
+
+The daycare Grok bots are grok.com web bots. `forge rei/daycare_llm.py` drives them with `browser-harness`,
+which needs a Chrome that is **logged in to grok.com**. Where that Chrome runs decides if it is really 24/7.
+
+## Do not run it on the production box
+`root@24.199.81.124` has 1 CPU and 961 MB RAM (about 510 MB free) and runs the live dashboard and loops.
+Chrome for six bots would run it out of memory and take the dashboard down. Checked 2026-11-29: no Chrome,
+xvfb or browser-harness installed there.
+
+## Options (owner picks one)
+| Option | 24/7 | Cost | Notes |
+|---|---|---|---|
+| A. Small dedicated droplet (2 GB+, separate from prod) running Chrome + xvfb + noVNC | yes | a few dollars a month, owner creates it | Isolated from production. Recommended. |
+| B. Browser Use cloud browser (`start_remote_daemon`, needs `BROWSER_USE_API_KEY`) | yes | billed until timeout | No machine to run. Cloud profile keeps the login. |
+| C. The owner's Mac Chrome over Tailscale (`BU_CDP_URL`) | only while the Mac is awake | free | Fine for the shadow test, not for 24/7. |
+
+## Wiring (any option)
+1. On the host, start Chrome with `--remote-debugging-port=9222 --user-data-dir=<path>` (isolated profile).
+2. Owner logs in to grok.com once in that Chrome (and later the logins each bot's own computer needs).
+3. Copy `forge rei/marcus_state/grok_bots.json` to the box's `marcus_state/`.
+4. On the box set `BU_CDP_URL=http://<host>:9222` (over Tailscale, never the public internet), `FORGE_GROK_TIMEOUT=120`.
+5. `FORGE_DAYCARE_LLM=shadow`, restart `forge-reios`, watch `GET /api/grokbot/status`, compare `marcus_state/daycare_llm_shadow.jsonl`.
+6. Only after the owner OKs the shadow compare: `FORGE_DAYCARE_LLM=grok`.
+Kill switch: `FORGE_DAYCARE_LLM=claude` (default).

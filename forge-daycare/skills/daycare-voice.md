@@ -39,9 +39,8 @@ Rules for this register:
   Moore) — never a generic "our center."
 - No offer line. The $100 enrollment bonus ENDED 2026-11-13 (owner); never add a bonus or deal.
 - One question at the end, never a list of questions.
-- First message to a fresh inbound lead also carries a compliance line: **"Reply STOP to
-  opt out."** Keep it on any first-touch or blast-style send; drop it on live back-and-forth
-  once the thread is a real conversation.
+- Never add a "Reply STOP" / opt-out line to any parent text (owner rule 2026-11-29; the
+  carrier and GHL still honor STOP keywords on their own). First-touch and live replies alike.
 
 ## Register 2 — live staff replies (the real day-to-day voice)
 
@@ -135,6 +134,6 @@ not one of them.)*
 6. Concrete help (phone number, address, exact next step) given inline, not "we'll be in
    touch"?
 7. Lowercase/run-on/light-typo register only for live replies — never for the compliance-
-   bearing first-touch message (that one keeps clean grammar + the STOP line).
+   bearing first-touch message (that one keeps clean grammar; still no STOP line).
 8. Reminder: this is still a **draft for the owner to send** — nothing here authorizes
    auto-sending a family text. Family SMS stays owner-initiated (CLAUDE.md rule 2, §10).

@@ -377,6 +377,7 @@ def _():
         md = w.build_agent_prompt(i, 2)
         assert not w.agent_prompt_violations(md), (i["subindustry"], w.agent_prompt_violations(md))
         assert "**Claude Code must not:**" in md and "**Codex must not:**" in md
+        assert "### Grokbot" in md and "forge-daycare/grok/ATOB-BOT.md" in md and "owner taps to send" in md
         assert "Reduced motion (mandatory)" in md and "Which scroll effect and why" in md
 
 

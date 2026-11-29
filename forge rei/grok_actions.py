@@ -1,0 +1,209 @@
+"""Grok action bridge: the only way a grok.com bot's words turn into work on the box.
+
+A Grokbot can't call tools. It writes fenced blocks instead (forge-daycare/grok/ATOB-BOT.md):
+    ```action {"do": "tag_add", "args": {...}, "why": "..."}```
+parse() pulls them out of the reply; run() executes them through the EXISTING chat dispatcher
+(dash_live.run_tool and its AUTO / TAP tiers), so nothing here is new autonomy:
+
+  read_status   grokbot_status.status() summary                    runs (read)
+  bus_note      agent_bus.send("solomon", "all", "note", text)      runs (internal); refused when parent text is in context
+  post_slack    telegram_io.send_biz("daycare", text)               runs (owner's own room); refused when tainted
+  tag_add       api_post /api/daycare/ghl/tag {contact_id, add}     dash_live decides: AUTO only where
+                                                                    daycare_center_tag rules allow, else a ✅ card
+  run_workflow  api_post an engine run (WORKFLOWS below)            AUTO tier; any other name refused
+  draft_reply   api_post /api/daycare/ghl/reply                     NOT an AUTO path -> always a ✅ card, never sent
+
+Receipts are written by CODE (caveman.receipt); the model never narrates what was done.
+PROMPT-INJECTION RULE: run() refuses everything unless source == "owner_chat". The parent-reply
+drafting path only ever calls parse() to strip blocks; it never calls run().
+
+owner_chat() is the one chat seam (dashboard via agents_hub._director_chat, Slack via
+slack_inbound._turn). mode claude: old path, untouched. shadow: old path answers, Grok is only
+shadow-logged. grok: Grok answers; any Grok failure runs the OLD Claude path (with its tools).
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+
+import caveman
+import daycare_llm
+
+NAMES = ("draft_reply", "tag_add", "run_workflow", "post_slack", "bus_note", "read_status")
+MAX_ACTIONS = 3
+# Named engine runs the dashboard chat already runs on its AUTO tier. n8n workflows are NOT here:
+# the gateway is n8n -> box only; the box has no "start an n8n workflow" door to reuse.
+WORKFLOWS = {"replies": "/api/daycare/replies/run", "board": "/api/daycare/board/run"}
+BOT = "owner"                       # its own browser-harness daemon + lock (BU_NAME=grok-owner)
+
+_BLOCK = re.compile(r"```[ \t]*action\b[ \t]*\n?(.*?)```", re.S | re.I)
+
+
+def parse(text):
+    """-> (clean_text, actions). Every ```action block is removed from the text, valid or not.
+    Kept: JSON objects whose "do" is on the allowlist, at most MAX_ACTIONS. Unknown names are kept
+    as {"do": name, "refused": reason} so run() can say why in one line."""
+    acts = []
+    for raw in _BLOCK.findall(str(text or "")):
+        try:
+            a = json.loads(raw.strip())
+        except ValueError:
+            continue                      # malformed JSON: dropped, never guessed at
+        if not isinstance(a, dict) or not isinstance(a.get("do"), str):
+            continue
+        if a["do"] not in NAMES:
+            a = {"do": a["do"][:40], "refused": "not an allowed action"}
+        elif not isinstance(a.get("args"), dict):
+            a["args"] = {}
+        acts.append(a)
+    clean = re.sub(r"\n{3,}", "\n\n", _BLOCK.sub("", str(text or ""))).strip()
+    return clean, acts[:MAX_ACTIONS]
+
+
+def _s(v, n):
+    return " ".join(str(v or "").split())[:n]
+
+
+def _dispatch(name, inp):
+    """One write through the dashboard chat dispatcher (tiers, caps, taint, scope, action_log)."""
+    import dash_live
+    return dash_live.run_tool(name, inp, "solomon") or {}
+
+
+def _write_receipt(res, did):
+    if res.get("queued"):
+        return caveman.receipt(done=None, needs=f"1 tap in the dashboard chat to {did}")
+    if res.get("done") and res.get("ok", True):
+        return caveman.receipt(done=did)
+    return caveman.receipt(failed=f"{did}: {_s(res.get('error') or 'no result', 120)}",
+                           fix="do it from the dashboard")
+
+
+def _one(a, tainted):
+    do, args = a["do"], a.get("args") or {}
+    if a.get("refused"):
+        return caveman.receipt(failed=f"{do} is {a['refused']}", fix="use one of " + ", ".join(NAMES))
+    if do == "read_status":
+        import grokbot_status
+        st = grokbot_status.status()
+        g = st.get("grok") or {}
+        return caveman.receipt(done="read bot status",
+                               result=f"mode {st.get('mode')}, grok {'ok' if g.get('ok') else 'down'}, "
+                                      f"claude {'ok' if st.get('claude') else 'no key'}, "
+                                      f"{st.get('fallbacks24h') or 0} fallbacks in 24h")
+    if do in ("bus_note", "post_slack"):
+        text = _s(args.get("text"), 600)
+        if not text:
+            return caveman.receipt(failed=f"{do} had no text", fix="say what to post")
+        if tainted:
+            return caveman.receipt(failed=f"{do} skipped, parent text is in this turn",
+                                   fix="ask again without the family")
+        if do == "bus_note":
+            import agent_bus
+            res = agent_bus.send("solomon", "all", "note", text) or {}
+            return caveman.receipt(failed=res["error"]) if res.get("error") else caveman.receipt(done="posted a bus note")
+        import telegram_io
+        res = telegram_io.send_biz("daycare", text) or {}
+        if res.get("error"):
+            return caveman.receipt(failed=f"Slack post: {_s(res['error'], 100)}")
+        return caveman.receipt(done="posted in the daycare room")
+    if do == "tag_add":
+        cid, tag = _s(args.get("contact") or args.get("contact_id"), 64), _s(args.get("tag"), 60).lower()
+        if not cid or not tag:
+            return caveman.receipt(failed="tag_add needs contact and tag", fix="name the family and tag")
+        return _write_receipt(_dispatch("api_post", {"path": "/api/daycare/ghl/tag",
+                                                     "body": {"contact_id": cid, "add": [tag]},
+                                                     "summary": f"Tag {cid} + {tag}"}), f"tag {tag}")
+    if do == "run_workflow":
+        name = _s(args.get("name"), 40).lower()
+        if name not in WORKFLOWS:
+            return caveman.receipt(failed=f"workflow {name or '?'} is not on the list",
+                                   fix="allowed: " + ", ".join(WORKFLOWS))
+        return _write_receipt(_dispatch("api_post", {"path": WORKFLOWS[name], "body": {},
+                                                     "summary": f"Run {name}"}), f"run {name}")
+    if do == "draft_reply":
+        cid, text = _s(args.get("contact") or args.get("contact_id"), 64), daycare_llm.strip_stop(
+            str(args.get("text") or "").strip())[:700]
+        if not cid or not text:
+            return caveman.receipt(failed="draft_reply needs contact and text", fix="name the family")
+        # /api/daycare/ghl/reply is not an AUTO path: dash_live always queues it as a card.
+        return _write_receipt(_dispatch("api_post", {"path": "/api/daycare/ghl/reply",
+                                                     "body": {"contact_id": cid, "text": text},
+                                                     "summary": "Text this family: " + _s(text, 120)}),
+                              "send that text")
+    return caveman.receipt(failed=f"{do} is not an allowed action")
+
+
+def interactive():
+    """True only inside one of the connector's interactive owner chat routes (an open, writable
+    dash_live collector). Teammate consults (ro) and background runs (Office, briefs) are not."""
+    import dash_live
+    c = getattr(dash_live._TL, "c", None)
+    return bool(c) and not c.get("ro")
+
+
+def run(actions, *, source, tainted=False):
+    """Execute parsed actions -> receipt strings. Only source == "owner_chat" runs anything."""
+    if not actions:
+        return []
+    if source != "owner_chat":
+        return [caveman.receipt(failed="actions only run from the owner's own chat",
+                                fix="nothing to do, this was ignored")]
+    import dash_live
+    c = getattr(dash_live._TL, "c", None)
+    if c is not None and c.get("ro"):
+        return [caveman.receipt(failed="a teammate consult cannot run actions", fix="ask in the owner's chat")]
+    own = c is None                                      # Slack: no request collector yet
+    if own:
+        dash_live.begin(tainted=tainted)
+    elif tainted:
+        dash_live._TL.c["tainted"] = True
+    try:
+        out = []
+        for a in actions[:MAX_ACTIONS]:
+            try:
+                out.append(_one(a, tainted))
+            except Exception as e:  # noqa: BLE001 - one action never kills the reply
+                out.append(caveman.receipt(failed=f"{a.get('do')}: {type(e).__name__}"))
+        return out
+    finally:
+        if own:
+            dash_live.take()      # Slack: cards stay queued for the dashboard tap; nothing else leaks
+
+
+def _prompt(system_fn, message, history_text, contact_id):
+    import grok_context
+    system = system_fn() + caveman.employee_block()          # employee style LAST
+    ctx = grok_context.context_block(message, contact_id)
+    user = (history_text or "") + f"OPERATOR: {message}\n" + (("\n" + ctx + "\n") if ctx else "") + "YOU:"
+    return system, user, bool(ctx)
+
+
+def owner_chat(system_fn, message, old_path, history_text="", contact_id=None):
+    """The chat seam. system_fn() -> Solomon's chat system (built only when mode != claude);
+    old_path() -> the existing reply dict. Returns a reply dict either way."""
+    m = daycare_llm.mode()
+    if m == "claude":
+        return old_path()
+    if m == "shadow":
+        out = old_path()
+        try:
+            system, user, _t = _prompt(system_fn, message, history_text, contact_id)
+            reply = (out or {}).get("reply", "") if isinstance(out, dict) else str(out or "")
+            threading.Thread(target=daycare_llm._shadow, args=(system, user, BOT, reply), daemon=True).start()
+        except Exception as e:  # noqa: BLE001 - shadow never touches the answer
+            daycare_llm._event("shadow_error", type(e).__name__, BOT)
+        return out
+    try:
+        system, user, tainted = _prompt(system_fn, message, history_text, contact_id)
+        text = daycare_llm._grok_ask(system, user, BOT)
+        if not (text or "").strip():
+            raise RuntimeError("empty grok reply")
+    except Exception as e:  # noqa: BLE001 - any Grok failure: the old Claude path, with its tools
+        daycare_llm._fallback("%s: %s" % (type(e).__name__, e), BOT)
+        return old_path()
+    clean, acts = parse(text)
+    receipts = run(acts, source="owner_chat", tainted=tainted)   # outside text read = taps, as in dash_live
+    reply = caveman.cap_reply(clean) + (("\n" + "\n".join(receipts)) if receipts else "")
+    return {"reply": reply.strip() or "On it.", "agent": "Solomon", "via": "grok"}

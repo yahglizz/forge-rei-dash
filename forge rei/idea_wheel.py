@@ -978,8 +978,8 @@ def _skill_lines(entries, ctx, label_extra=None):
 
 
 def build_agent_prompt(idea, remix=0, dna=None, kit=None):
-    """Claude + Codex Prompt: one Markdown brief for two agents (Claude Code = main builder,
-    Codex = UI person). Everything that depends on the remix lives in section 3."""
+    """Claude + Codex (+ Grokbot) Prompt: one Markdown brief for two builders (Claude Code = main builder,
+    Codex = UI person) plus a Grokbot note. Everything that depends on the remix lives in section 3."""
     dna = dna or pick_dna(idea, remix)
     idx = catalog()["idx"]
     n, p = idx["niches"][idea["nicheId"]], idx["workflows"][idea["patternId"]]
@@ -1172,7 +1172,11 @@ def build_agent_prompt(idea, remix=0, dna=None, kit=None):
     L += ["", "### Codex", skills["codex"]["invoke"]]
     L += _skill_lines(skills["codex"]["core"], ctx)
     L += _skill_lines(skills["codex"]["app"], ctx, " (companion app)")
-    L += ["", "## 7. Verify and done",
+    L += ["", "### Grokbot",
+          "- The grok.com \"Bots\" web bot, driven through browser-harness. Role: daycare customer-service worker "
+          "(parents and payments). It drafts only; the owner taps to send. It builds nothing in this concept; "
+          "read `forge-daycare/grok/ATOB-BOT.md` before wiring any daycare copy.",
+          "", "## 7. Verify and done",
           "### Verification",
           "1. Run locally only: `python3 -m http.server 8080` in the project root, then open `http://localhost:8080`. Nothing is deployed.",
           "2. Screenshot every page at 1440x900 and 375x812, plus the section 3 mechanic mid-scroll, into `screenshots/`.",

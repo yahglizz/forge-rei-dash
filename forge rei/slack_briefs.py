@@ -17,9 +17,12 @@ time in the 4 hours after it starts (box restarts don't lose it, a late box does
 A Touch of Blessings rows use slack_rooms.site_cards (board-proven site, AMT guard, fails closed when a
 board was never read). A Mother's Touch shows as counts from its own board, in #forge-daycare only.
 Slack-only; inert while FORGE_CHAT_TRANSPORT=telegram.
+Also here: the nightly ledger digest (ledger_tick, 9 PM Eastern, daycare_ledger): payments, unanswered texts and
+calls, drafts waiting. Same state file, same once-per-slot rule; FORGE_LEDGER_DIGEST=0 turns it off.
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from datetime import datetime, timedelta
@@ -53,6 +56,11 @@ def due(now=None):
 
 
 def tick(now=None) -> int:
+    """Post the open slot's briefs once, then the nightly ledger digest. -> messages posted. Never raises."""
+    return _tick_briefs(now) + ledger_tick(now)
+
+
+def _tick_briefs(now=None) -> int:
     """Post the open slot's briefs once. -> messages posted. Never raises."""
     try:
         now = now or time.time()
@@ -84,6 +92,57 @@ def tick(now=None) -> int:
             return sent
     except Exception as e:  # noqa: BLE001 — a brief never blocks the pipeline lane
         print(f"[slack_briefs] tick failed: {type(e).__name__}", flush=True)
+        return 0
+
+
+# ── nightly ledger digest (9 PM Eastern, once a night, zero Claude calls) ─────
+LEDGER_HOUR = 21
+
+
+def ledger_due(now=None):
+    """-> slot id when the nightly window (21:00-23:59 Eastern) is open, else None. Says nothing about done."""
+    et = _et(now or time.time())
+    return f"{et.date().isoformat()}-ledger" if et.hour >= LEDGER_HOUR else None
+
+
+def ledger_tick(now=None) -> int:
+    """Post the ledger digest once a night: #forge-daycare (all ATOB sites) + each site's own channel that has
+    something to say. Reads GHL / Stripe / Supabase through daycare_ledger (read-only). FORGE_LEDGER_DIGEST=0
+    turns it off. A Mother's Touch is never in it. -> messages posted. Never raises."""
+    try:
+        now = now or time.time()
+        if os.environ.get("FORGE_LEDGER_DIGEST", "1") == "0" or slack_io.mode() == "telegram":
+            return 0
+        slot = ledger_due(now)
+        if not slot:
+            return 0
+        with _LOCK:
+            st = slack_io._read(_STATE)
+            if slot in (st.get("done") or {}):
+                return 0
+            import daycare_ledger
+            import slack_rooms
+            posts = []
+            for site, channel in [(None, slack_io.chat_for("daycare"))] + [
+                    (s, slack_io.topic_channel(f"daycare-{s}")) for s in slack_rooms.SITE_TITLE]:
+                if not channel:
+                    continue
+                d = daycare_ledger.daily_digest(site)
+                if d.get("unread"):                # a board was never read: try again on the next read
+                    return 0
+                quiet = not d.get("errors") and not any(d[k]["count"] for k in daycare_ledger._KEYS)
+                if site is None or not quiet:      # a site room with nothing to say is skipped
+                    posts.append((channel, _esc(daycare_ledger.digest_text(d))))
+            sent = sum(1 for channel, text in posts if slack_io.send(text, channel=channel))
+            if posts and not sent:                 # Slack down: the next read retries
+                return 0
+            done = {k: v for k, v in (st.get("done") or {}).items() if v > now - 7 * 86400}
+            done[slot] = int(now)
+            st["done"] = done
+            slack_io._write(_STATE, st)
+            return sent
+    except Exception as e:  # noqa: BLE001 — a digest never blocks the pipeline lane
+        print(f"[slack_briefs] ledger tick failed: {type(e).__name__}", flush=True)
         return 0
 
 

@@ -1,0 +1,290 @@
+"""Daycare LLM router: one door for every daycare draft / chat call.
+
+FORGE_DAYCARE_LLM (env), default `claude`:
+  claude  today's behaviour: review_agent._claude, nothing else touched.
+  shadow  Claude answers and is returned. Grok is asked too, on a daemon thread; its text is only
+          appended to marcus_state/daycare_llm_shadow.jsonl for the owner to compare. Never returned.
+  grok    Grok answers (a logged-in grok.com tab driven by the `browser-harness` CLI). On any error,
+          timeout, empty reply or logged-out session it falls back to Claude and records the fallback
+          (events(), on_fallback hook) so the caller can raise an alert.
+
+Grok is not an Anthropic call, so it does not go through review_agent's model gate; the Claude path
+still does. One Grok call per bot at a time (per-bot lock), and each bot has its own browser-harness
+daemon (BU_NAME=grok-<bot>) so one bot's tab never clobbers another's.
+
+Public API: mode, draft, chat, health, events, strip_stop, on_fallback, GrokLoggedOut, _grok_ask.
+"""
+from __future__ import annotations
+
+import collections
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import forge_atomic
+import review_agent
+
+HERE = Path(__file__).parent
+SHADOW_FILE = HERE / "marcus_state" / "daycare_llm_shadow.jsonl"
+MODES = ("claude", "shadow", "grok")
+on_fallback = None                         # optional hook: callable(reason: str), called on every fallback
+_EVENTS = collections.deque(maxlen=50)     # ponytail: in-memory only; resets on restart, 24h count too
+_LOCKS = {}
+_PROBES = {}                               # bot -> (time, ok, detail); health() reuses it for 60 s
+_PROBE_TTL = 60
+
+
+class GrokLoggedOut(RuntimeError):
+    """grok.com shows a login wall instead of the composer."""
+
+
+def mode():
+    m = os.environ.get("FORGE_DAYCARE_LLM", "claude").strip().lower()
+    return m if m in MODES else "claude"
+
+
+# A parent-facing text never carries an opt-out line (project rule). Grok may add one on its own.
+_STOP_RE = re.compile(r"""\s*[(\[]?\b(?:reply|text|respond|send)\s+(?:with\s+)?["'“]?STOP["'”]?\b[^.!?\n]*[.!?)\]]?""",
+                      re.I)
+
+
+def strip_stop(text):
+    return _STOP_RE.sub("", text or "").strip()
+
+
+# ── events (fallbacks + shadow errors) ────────────────────────────────────────
+def _event(kind, reason, bot):
+    _EVENTS.append({"t": time.time(), "kind": kind, "reason": str(reason)[:200], "bot": bot})
+
+
+def events():
+    return list(_EVENTS)
+
+
+def _fallback(reason, bot):
+    _event("fallback", reason, bot)
+    hook = on_fallback
+    if callable(hook):
+        try:
+            hook(str(reason)[:200])
+        except Exception:  # noqa: BLE001 - an alert hook must never break a reply
+            pass
+
+
+# ── Grok transport (browser-harness CLI) ──────────────────────────────────────
+_COMPOSER = 'div.ProseMirror[contenteditable="true"], .ProseMirror, div[contenteditable="true"]'
+_SCROLLER = '[data-testid="bot-transcript-scroller"]'
+_USERMSG = '[data-testid="user-message"]'
+
+_ASK = '''
+import json, re, time
+url, prompt, limit, comp, rsel, umsg = {url}, {prompt}, {limit}, {comp}, {rsel}, {umsg}
+tid = new_tab(url)
+try:
+    wait_for_load()
+    t0 = time.time()
+    while time.time() - t0 < 20 and not js("!!document.querySelector(" + json.dumps(comp) + ")"):
+        wait(1)
+    if not js("!!document.querySelector(" + json.dumps(comp) + ")"):
+        body = js("document.body.innerText") or ""
+        print("GROK_LOGGED_OUT" if re.search(r"sign in|log in|sign up", body, re.I) else "GROK_NO_COMPOSER")
+    else:
+        js("document.querySelector(" + json.dumps(comp) + ").focus()")
+        js("document.execCommand('insertText', false, " + json.dumps(prompt) + ")")
+        wait(0.8)
+        press_key("Enter")
+        # reply = everything in the transcript after OUR newest message (grok truncates long user text, so
+        # we never match on its content); drop the live status lines grok shows while it works.
+        last_js = ("(function(){{var sc=document.querySelector(" + json.dumps(rsel) + ");if(!sc)return '';"
+                   "var u=sc.querySelectorAll(" + json.dumps(umsg) + ");if(!u.length)return '';"
+                   "var r=document.createRange();r.setStartAfter(u[u.length-1]);r.setEnd(sc,sc.childNodes.length);"
+                   "return r.toString()}})()")
+        t0, prev, same, out = time.time(), "", 0, ""
+        while time.time() - t0 < limit:
+            wait(1)
+            cur = "\\n".join(l for l in (js(last_js) or "").splitlines()
+                            if l.strip() and l.strip() not in ("Working", "Thinking", "Show more")).strip()
+            same = same + 1 if cur and cur == prev else 0
+            prev = cur
+            if same >= 3:
+                out = cur
+                break
+        print("<<<GROK_REPLY" if out else "GROK_TIMEOUT")
+        if out:
+            print(out)
+            print("GROK_REPLY>>>")
+finally:
+    close_tab(tid)
+'''
+
+_PROBE = '''
+import json, re, time
+url, comp = {url}, {comp}
+tid = new_tab(url)
+try:
+    wait_for_load()
+    t0 = time.time()
+    while time.time() - t0 < 15 and not js("!!document.querySelector(" + json.dumps(comp) + ")"):
+        wait(1)
+    has = bool(js("!!document.querySelector(" + json.dumps(comp) + ")"))
+    body = js("document.body.innerText") or ""
+    print("PROBE " + json.dumps({{"composer": has, "login": bool(re.search(r"sign in|log in|sign up", body, re.I))}}))
+finally:
+    close_tab(tid)
+'''
+
+
+def _url(bot):
+    v = os.environ.get("FORGE_GROK_URL_" + bot.upper())
+    if v:
+        return v
+    try:  # marcus_state is git-ignored and never web-served; step C copies this file to the box
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "marcus_state", "grok_bots.json")) as f:
+            return json.load(f).get(bot) or "https://grok.com/"
+    except (OSError, ValueError):
+        return "https://grok.com/"
+
+
+def _lock(bot):
+    return _LOCKS.setdefault(bot, threading.Lock())
+
+
+def _harness(script, bot, timeout):
+    r = subprocess.run(["browser-harness"], input=script, text=True, capture_output=True, timeout=timeout,
+                       env={**os.environ, "BU_NAME": "grok-" + bot})
+    if r.returncode != 0:
+        raise RuntimeError("browser-harness exit %s: %s" % (r.returncode, (r.stderr or r.stdout)[-200:]))
+    return r.stdout
+
+
+def _grok_ask(system, user, bot="parents", timeout=None):
+    """Ask grok.com (the bot's own tab) and return the reply text. Raises on anything but a reply."""
+    timeout = timeout or int(os.environ.get("FORGE_GROK_TIMEOUT") or 120)
+    iso = ("NEW REQUEST. Forget every earlier message and family in this chat. Use ONLY the text below. "
+           "Do not take any action on your computer.\n\n")
+    prompt = iso + (system + "\n\n---\n\n" if system else "") + user
+    script = _ASK.format(url=json.dumps(_url(bot)), prompt=json.dumps(prompt, ensure_ascii=False),
+                         limit=timeout, comp=json.dumps(_COMPOSER),
+                         rsel=json.dumps(os.environ.get("FORGE_GROK_REPLY_SEL") or _SCROLLER), umsg=json.dumps(_USERMSG))
+    with _lock(bot):
+        out = _harness(script, bot, timeout + 60)
+    if "GROK_LOGGED_OUT" in out:
+        raise GrokLoggedOut("grok.com shows a login wall for bot %s" % bot)
+    if "GROK_NO_COMPOSER" in out:
+        raise RuntimeError("grok.com composer not found")
+    if "GROK_TIMEOUT" in out:
+        raise TimeoutError("grok reply did not settle in %ss" % timeout)
+    m = re.search(r"<<<GROK_REPLY\n(.*?)\nGROK_REPLY>>>", out, re.S)
+    text = (m.group(1) if m else "").strip()
+    if not text:
+        raise RuntimeError("empty grok reply")
+    return text
+
+
+def _probe(bot):
+    """-> (ok, detail): the grok.com composer is present and not behind a login wall."""
+    if not _lock(bot).acquire(timeout=2):
+        cached = _PROBES.get(bot)
+        return (cached[1], "busy (last: %s)" % cached[2]) if cached else (False, "busy, no probe yet")
+    try:
+        out = _harness(_PROBE.format(url=json.dumps(_url(bot)), comp=json.dumps(_COMPOSER)), bot, 45)
+    finally:
+        _lock(bot).release()
+    m = re.search(r"^PROBE (\{.*\})$", out, re.M)
+    if not m:
+        return False, "no probe result"
+    p = json.loads(m.group(1))
+    ok = bool(p["composer"]) and not (p["login"] and not p["composer"])
+    return ok, "ok" if ok else ("logged out" if p["login"] else "composer missing")
+
+
+# ── routing ───────────────────────────────────────────────────────────────────
+def _key():
+    import daycare_director
+    return daycare_director._solomon_key() or review_agent._api_key()
+
+
+def _ask_claude(system, user, max_tokens, effort, model, key):
+    key = key or _key()
+    if not key:
+        raise RuntimeError("no Anthropic key for the daycare desk")
+    return review_agent._claude(key, system, user, max_tokens=max_tokens, model=model, effort=effort or "low")
+
+
+def _shadow(system, user, bot, claude_text):
+    t0, grok_text, err = time.time(), "", ""
+    try:
+        grok_text = _grok_ask(system, user, bot)
+    except Exception as e:  # noqa: BLE001
+        err = "%s: %s" % (type(e).__name__, str(e)[:160])
+        _event("shadow_error", err, bot)
+    row = {"ts": t0, "bot": bot, "user_len": len(user), "claude_text": claude_text,
+           "grok_text": grok_text, "grok_ms": int((time.time() - t0) * 1000), "err": err}
+    try:
+        path = forge_atomic.guard_state_path(SHADOW_FILE)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as f:                   # ponytail: plain append; one short line per call
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def _route(system, user, bot, ask_claude):
+    m = mode()
+    if m == "grok":
+        try:
+            text = (_grok_ask(system, user, bot) or "").strip()
+            if not text:
+                raise RuntimeError("empty grok reply")
+            return text
+        except Exception as e:  # noqa: BLE001 - any Grok failure means Claude answers
+            _fallback("%s: %s" % (type(e).__name__, e), bot)
+            return ask_claude()
+    out = ask_claude()
+    if m == "shadow":
+        threading.Thread(target=_shadow, args=(system, user, bot, out), daemon=True).start()
+    return out
+
+
+def draft(system, user, max_tokens=900, effort=None, model=None, bot="parents", key=None):
+    """The model's raw text (the caller parses it). Same return as review_agent._claude."""
+    return _route(system, user, bot, lambda: _ask_claude(system, user, max_tokens, effort, model, key))
+
+
+def chat(system, user, max_tokens=600, bot="parents"):
+    """Plain text for dashboard / Slack chat."""
+    return str(_route(system, user, bot,
+                      lambda: _ask_claude(system, user, max_tokens, "low", review_agent.SMART_MODEL, None)) or "")
+
+
+def health():
+    """Never raises. Grok is only probed when it is in use (mode != claude)."""
+    m = mode()
+    out = {"mode": m, "grok": {"ok": False, "detail": "not used (mode=claude)", "bots": {}},
+           "claude": False, "fallbacks_24h": 0}
+    try:
+        out["claude"] = bool(_key())
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        out["fallbacks_24h"] = sum(1 for e in _EVENTS if e["kind"] == "fallback" and e["t"] > time.time() - 86400)
+        if m != "claude":
+            bots, details = {}, []
+            for bot in [b.strip() for b in os.environ.get("FORGE_GROK_BOTS", "parents,owner").split(",") if b.strip()]:
+                cached = _PROBES.get(bot)
+                if not cached or time.time() - cached[0] > _PROBE_TTL:
+                    try:
+                        ok, detail = _probe(bot)
+                    except Exception as e:  # noqa: BLE001
+                        ok, detail = False, "%s: %s" % (type(e).__name__, str(e)[:100])
+                    _PROBES[bot] = cached = (time.time(), ok, detail)
+                bots[bot] = cached[1]
+                details.append("%s: %s" % (bot, cached[2]))
+            out["grok"] = {"ok": bool(bots) and all(bots.values()), "detail": "; ".join(details), "bots": bots}
+    except Exception as e:  # noqa: BLE001
+        out["grok"]["detail"] = "health error: %s" % str(e)[:100]
+    return out

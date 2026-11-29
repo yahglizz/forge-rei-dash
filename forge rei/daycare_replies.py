@@ -43,6 +43,7 @@ from pathlib import Path
 import daycare_ghl
 import daycare_family_confirm
 import daycare_leads
+import daycare_llm
 import forge_atomic
 import forge_heartbeat
 import forge_ops
@@ -512,22 +513,38 @@ def _prompt(contact, ev, now):
             + f"Texts we have already sent this family: {sum(1 for e in ev if e['dir'] == 'outbound')}\n\n"
             "Thread, oldest first (the last PARENT line is what you are answering):\n"
             + "\n".join(lines)
+            + _timeline(contact)
             + "\n\nReturn the JSON object from section 4 of the rubric. Nothing else.")
+
+
+def _timeline(contact):
+    """The family's ledger timeline (payment STATUS only, never amounts) for Grok modes, or with
+    FORGE_DAYCARE_TIMELINE=1. Claude mode without the flag adds nothing: its prompt is unchanged."""
+    if daycare_llm.mode() == "claude" and os.environ.get("FORGE_DAYCARE_TIMELINE") != "1":
+        return ""
+    cid = str((contact or {}).get("id") or "").strip()
+    if not cid:
+        return ""
+    try:
+        import daycare_ledger
+        return "\n\n" + daycare_ledger.timeline_block(cid, include_amounts=False)
+    except Exception:  # noqa: BLE001 - no ledger = no timeline, never no draft
+        return ""
 
 
 def draft_reply(contact, ev, now, key=None):
     """One Claude call -> {action, category, draft, why, unknowns, flags, model}."""
-    import review_agent
     if key is None:
         import daycare_director
         key = daycare_director._solomon_key()
     if not key:
         raise RuntimeError("no Anthropic key for Solomon (SOLOMON_ANTHROPIC_API_KEY / ANTHROPIC_API_KEY)")
-    raw = review_agent._claude(key, _system(), _prompt(contact, ev, now),
-                               max_tokens=700, model=MODEL)
+    raw = daycare_llm.draft(_system(), _prompt(contact, ev, now), max_tokens=700, model=MODEL, key=key)
+    import grok_actions
+    raw = grok_actions.parse(raw)[0]     # parent text is in this prompt: action blocks are stripped, never run
     out = _parse(raw)
     action = out.get("action") if out.get("action") in ("draft", "escalate", "no_reply") else "escalate"
-    text = str(out.get("draft") or "").strip()
+    text = daycare_llm.strip_stop(grok_actions.parse(str(out.get("draft") or ""))[0].strip())
     if action == "draft" and not text:
         action = "escalate"
     label, brand = _center({str(t).strip().lower() for t in (contact or {}).get("tags") or []})

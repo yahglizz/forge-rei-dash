@@ -3261,6 +3261,12 @@ for _iw_path, _iw_fn in idea_wheel.GET_ROUTES.items():
     NO_CACHE.add(_iw_path)
 # --- /Idea Wheel ---
 
+# --- Grokbot --- GET /api/grokbot/status: read-only, cached 30 s (grokbot_status.py).
+import grokbot_status  # noqa: E402
+ROUTES["/api/grokbot/status"] = lambda q: grokbot_status.status(DAYCARE_GHL)
+NO_CACHE.add("/api/grokbot/status")
+# --- /Grokbot ---
+
 
 # --- WP-C ---
 # Owner Actions (spec §15): ONE read-only list of what needs the owner right now across
@@ -6274,6 +6280,12 @@ def main():
             tdr.start()
         else:
             forge_heartbeat.retire("daycare_replies")
+        # Grokbot -> Claude fallback posts one deduped line an hour to the daycare chat
+        # (no-op until daycare_llm exists).
+        try:
+            grokbot_status.install_alert_hook()
+        except Exception:  # noqa: BLE001
+            pass
         # Family Contact Form confirmation: reads parents' YES replies to the confirm text
         # and tags family-confirmed (internal + reversible, never sends).
         # FORGE_DAYCARE_FAMILY_CONFIRM=0 switches it off.

@@ -329,26 +329,11 @@ _DIRECTOR = {
 }
 
 
-def _director_chat(agent_id, message, history, floor=None):
-    """Chat for a business's director agent (Solomon · daycare, Midas · dropship).
-    They produced briefs but had no chat surface — this is it. Grounded in the creed +
-    the business brief + their OWN live brief and playbook, so the agent you talk to is
-    the same one that runs the loops, not a generic assistant wearing its name."""
+def _director_system(agent_id, floor=None):
+    """The director chat system prompt (no caveman block). Shared by _director_chat and the Grok seam."""
     meta = _BY_ID[agent_id]
     business = meta["business"]
     env_name, ctx_mod, pb_mod, org = _DIRECTOR[business]
-
-    key = None
-    if agent_id == "solomon":   # his own key chain (SOLOMON_ANTHROPIC_API_KEY → … → shared)
-        try:
-            import daycare_director
-            key = daycare_director._solomon_key()
-        except Exception:
-            key = None
-    key = key or review_agent._api_key()
-    if not key:
-        return {"needsKey": True,
-                "reply": f"Add an Anthropic key to {env_name} so I can answer."}
     eng = _engine(agent_id)
 
     ctx = ""
@@ -429,14 +414,46 @@ def _director_chat(agent_id, message, history, floor=None):
         + _open_tasks_block(agent_id)
         + _peer_block(agent_id)
     )
+    return system
+
+
+def _director_chat(agent_id, message, history, floor=None):
+    """Chat for a business's director agent (Solomon · daycare, Midas · dropship).
+    They produced briefs but had no chat surface — this is it. Grounded in the creed +
+    the business brief + their OWN live brief and playbook, so the agent you talk to is
+    the same one that runs the loops, not a generic assistant wearing its name."""
+    meta = _BY_ID[agent_id]
+    business = meta["business"]
+    env_name, ctx_mod, pb_mod, org = _DIRECTOR[business]
+
+    key = None
+    if agent_id == "solomon":   # his own key chain (SOLOMON_ANTHROPIC_API_KEY → … → shared)
+        try:
+            import daycare_director
+            key = daycare_director._solomon_key()
+        except Exception:
+            key = None
+    key = key or review_agent._api_key()
+    if not key:
+        return {"needsKey": True,
+                "reply": f"Add an Anthropic key to {env_name} so I can answer."}
+    system = _director_system(agent_id, floor)
     user = _history_block(history) + f"OPERATOR: {message}\nYOU:"
-    try:
-        reply = dash_live.ask(key, system + caveman.block(), user, agent_id,   # live read-only tools
-                              max_tokens=1400 if agent_id == "orion" else 700, effort="low")
-    except Exception as e:  # noqa: BLE001
-        return {"reply": f"Hit an error reaching my brain: {e}", "error": str(e),
-                "agent": meta["name"]}
-    return {"reply": reply or "On it.", "agent": meta["name"]}
+
+    def old_path():
+        import dash_live
+        try:
+            reply = dash_live.ask(key, system + caveman.block(), user, agent_id,   # live read-only tools
+                                  max_tokens=1400 if agent_id == "orion" else 700, effort="low")
+        except Exception as e:  # noqa: BLE001
+            return {"reply": f"Hit an error reaching my brain: {e}", "error": str(e),
+                    "agent": meta["name"]}
+        return {"reply": reply or "On it.", "agent": meta["name"]}
+
+    import grok_actions   # FORGE_DAYCARE_LLM=claude, a teammate consult or a background run: old_path()
+    if agent_id != "solomon" or not grok_actions.interactive():
+        return old_path()
+    return grok_actions.owner_chat(lambda: system, message, old_path, _history_block(history))
 
 
 def _peer_block(agent_id):

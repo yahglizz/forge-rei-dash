@@ -453,3 +453,40 @@ loop shows on `/api/system/health` and alerts the daycare Telegram chat (`connec
 | Gates | Owner's session-gated tap; the card + stage must belong to THAT board, and a live GET of the opportunity must still show that board's pipeline before the PUT (fail-closed). In chat a pipeline move is a ✅ tap card. Kill `FORGE_DAYCARE_PIPELINE=0`. |
 | His context | Chat `_lanes_block` → `pipeline` = `daycare_pipeline.counts()` (per board: total, proposals, byStage, stale, missing — no names). Seed skill `solomon-enrollment-pipelines.md` (loaded with his other `solomon-*` skills). |
 | Test | `forge rei/test_daycare_pipeline.py` |
+
+## 21. Grokbot — the grok.com customer-service bot (added 2026-11-29)
+
+Grokbot is the grok.com "Bots" web bot, driven through browser-harness. It is the daycare's customer-service
+worker for parents and payments, a drafter that sits beside Solomon's Replies lane. It is not a roster agent
+(no row in `agents_hub.AGENTS`) and has no loop of its own.
+
+| | |
+|---|---|
+| Mode | `FORGE_DAYCARE_LLM=claude` (Claude drafts, the default), `shadow` (Grok also drafts, only compared), `grok` (Grok drafts). Code: `forge rei/daycare_llm.py`. Ledger: `forge rei/daycare_ledger.py`. Prompt pack: `forge rei/build_grok_pack.py`. |
+| Fallback | Grok down, logged out or timed out: Claude takes over for that draft. `grokbot_status.install_alert_hook()` posts ONE line an hour to the daycare chat ("Grok bot down, Claude took over: <reason>. Needs you: log Grok back in."). |
+| Gates | Unchanged. Drafts only; every send, charge, refund and pay link is the owner's tap. Never ATOB and A Mother's Touch mixed. |
+| Status | GET `/api/grokbot/status` (`forge rei/grokbot_status.py`, cached 30 s, read-only, no secrets): mode, Grok health, Stripe ATOB and AMT separately, GHL, Supabase config, Slack, brain, Claude. Shown in the Idea Wheel "Claude + Codex + Grokbot Prompt" modal. |
+| Stripe note | `stripe_io.key_for_location` gives A Mother's Touch the same live key as ATOB, so the status detail says "AMT shares the ATOB Stripe key". Do not send AMT pay links until it has its own key. |
+| Bot rules | `forge-daycare/grok/ATOB-BOT.md` |
+| Test | `forge rei/test_grokbot_status.py` |
+
+### 21a. Owner chat and the action bridge (added 2026-11-29)
+
+| | |
+|---|---|
+| Chat seam | `grok_actions.owner_chat`. Dashboard: `agents_hub._director_chat` (only inside an interactive chat route; teammate consults and background runs stay on Claude). Slack: `slack_inbound._turn`, owner only. Mode `claude`: the old path, unchanged. `shadow`: Claude answers, Grok is only logged to `marcus_state/daycare_llm_shadow.jsonl` (git-ignored, 404 over HTTP). `grok`: Grok answers; any Grok failure runs the old Claude path with its tools. |
+| Not routed | Dashboard with `FORGE_CHAT_GATEWAY=1` (connector `_gateway_chat` answers first) and Telegram stay on Claude. |
+| Context | `grok_context.context_block`: `KNOWLEDGE:` (#forge-knowledge + brain) and `FAMILY TIMELINE:` (payment status only, never amounts), max ~2500 chars. Parent drafts get the timeline only in shadow/grok or with `FORGE_DAYCARE_TIMELINE=1`. |
+| Actions | `grok_actions.parse/run`: allowlist draft_reply, tag_add, run_workflow, post_slack, bus_note, read_status; max 3 per reply. Writes go through `dash_live.run_tool` (same tiers). draft_reply is always a ✅ card. run_workflow = the `replies` / `board` engine runs only (the box has no door to start n8n). Any outside text in the turn makes writes taps and refuses bus/Slack posts. Receipts are written by code. |
+| Injection rule | `run()` executes only for source `owner_chat`. The parent draft path strips every action block and never runs one. |
+| Tests | `forge rei/test_grok_actions.py`, `forge rei/test_grok_context.py` |
+
+### 21b. The six Grok bots and where the browser runs (added 2026-11-29)
+
+| | |
+|---|---|
+| Bots | Created in the owner's grok.com account, each a "teammate with its own computer": `ATOB Parents`, `ATOB Payments`, `ATOB Revive`, `ATOB Brief`, `ATOB Ads`, `ATOB Owner Desk`. Each got its instruction pack as a setup-only message (`forge-daycare/grok/ATOB-BOT.md` + its lane file). Owner chat uses the Owner Desk bot so private chats never share a thread with parent drafts. |
+| Bot URLs | `forge rei/marcus_state/grok_bots.json` (git-ignored, never web-served): `{parents, payments, revive, brief, ads, owner}` -> `https://grok.com/bot/<id>`. Env `FORGE_GROK_URL_<BOT>` overrides. Copy this file to whichever host runs the browser. |
+| Transport | `daycare_llm._grok_ask`: `browser-harness`, one tab per ask, `div.ProseMirror` composer, `[data-testid=bot-transcript-scroller]` + `[data-testid=user-message]` to read the reply. Every ask opens with an isolation line (forget earlier families, use only this text, take no action). Verified live 2026-11-29: reply in about 10 s. |
+| Browser host | The harness talks to a Chrome that is logged in to grok.com. Point it with `BU_CDP_URL` (or `BU_CDP_WS`). The production box (1 CPU, 961 MB RAM) must NOT run Chrome: it would starve the live dashboard. See `docs/runbooks/grokbot-browser-host.md`. |
+| Logins | Only the owner types passwords, 2FA and captchas (grok.com, then whatever each bot's own computer needs: Stripe, GHL, Supabase, Slack). |

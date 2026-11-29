@@ -79,6 +79,13 @@ n8n run moves stages forward on evidence, Lost stays a `pipe-propose:lost` tap; 
 in the production roster (a Family Contact Form alone is paperwork, not enrollment). Card:
 [`agents/daycare/solomon.md`](agents/daycare/solomon.md) §20. Codex: read `forge-solomon/AGENTS.md`.
 
+**Grokbot (daycare, 2026-11-29).** Grokbot is the grok.com "Bots" web bot, driven through browser-harness,
+working as the daycare's customer-service worker for parents and payments. It drafts only; every send, charge
+or pay link stays the owner's tap. `FORGE_DAYCARE_LLM=claude|shadow|grok` picks who writes the draft
+(`forge rei/daycare_llm.py`); when Grok is down or logged out, Claude takes over and the daycare chat gets one
+line an hour. Live health: `GET /api/grokbot/status` (`forge rei/grokbot_status.py`). Bot rules and persona:
+`forge-daycare/grok/ATOB-BOT.md`.
+
 ### Dropship — Midas (archived; read + propose only, never launches/spends/orders)
 
 ### n8n → agents
