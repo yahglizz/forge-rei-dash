@@ -32,5 +32,6 @@ Repo = FORGE dashboard. Python stdlib only. Tests are standalone scripts: `cd "f
 | 1 transport + status | gpt-6.2-sol (main) | `forge rei/daycare_llm.py`, `forge rei/grokbot_status.py`, `forge rei/test_daycare_llm.py`, `forge rei/test_grokbot_status.py` |
 | 2 droplet kit | gpt-6-luna | `deploy/grokbot-host/*` (new), `docs/runbooks/grokbot-browser-host.md` |
 | 3 E2E check script | gpt-6-luna | `forge rei/grokbot_e2e.py` (new), `forge rei/test_grokbot_e2e.py` (new) |
+| 4 chat seams | gpt-6.2-sol | `forge rei/agent_gateway.py`, `forge rei/telegram_io.py`, `forge rei/grok_actions.py`, `forge rei/test_grok_seams.py` (new) |
 
-Prompts: `lane-1-sol.md`, `lane-2-luna.md`, `lane-3-luna.md` in this folder. The Claude lead reviews every diff and commits.
+Prompts: `lane-1-sol.md`, `lane-2-luna.md`, `lane-3-luna.md`, `lane-4-sol.md` in this folder. The Claude lead reviews every diff and commits.
