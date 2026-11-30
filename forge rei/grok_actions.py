@@ -315,7 +315,8 @@ def _gate(a, source, tainted):
     conf = _conf(a)
     if conf is not None and conf >= min_conf():
         out = _one(a, tainted)
-        _log(do, conf, source, out.startswith("Done:"), "Needs you: 1 tap" in out, "confident")
+        ran, asked = out.startswith("Done:"), "Needs you: 1 tap" in out
+        _log(do, conf, source, ran, asked, "confident" if ran or asked else "confident_refused")
         return out
     reason = "no_conf" if conf is None else "low_conf"
     q = _card_text(a.get("question"), 200) or f"Grok wants to {do} {_s(a.get('why'), 120)}".rstrip() + " - not sure enough"

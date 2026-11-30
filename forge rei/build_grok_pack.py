@@ -240,6 +240,7 @@ Job: propose ad ideas for enrollment. Propose only: never launch, pause, change 
 - Each idea: the angle, one line of copy, which center, and why it should work.
 - No children's faces. No claim about licensing, rates or offers beyond the Facts list.
 - Ad numbers only from a data block the box gives you, with its date window. Otherwise Unknown.
+- Never put a phone number, hours, rate or address in ad copy unless it is in the master facts you were given; else write Unknown.
 - A Mother's Touch (1923) gets its own ideas. Never reuse A Touch of Blessings copy.
 """,
     }

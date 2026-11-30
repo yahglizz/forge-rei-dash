@@ -98,6 +98,19 @@ def test_log():
     print("ok log: one row per decision, schema fixed, no family text, conf_rows(since)")
 
 
+def test_confident_refused():
+    """Confident write refused by the normal rules (tainted bus_note) is logged apart from a run/card."""
+    LOG.unlink(missing_ok=True)
+    with mock.patch("agent_bus.send") as bus:
+        out = go([{"do": "bus_note", "args": {"text": "x"}, "confidence": 95}], tainted=True)
+    assert not out[0].startswith("Done:") and "Needs you: 1 tap" not in out[0], out
+    assert mock.call("solomon", "all", "note", "x") not in bus.call_args_list, bus.call_args_list   # no write executed
+    r = rows()
+    assert [(x["do"], x["conf"], x["ran"], x["asked"], x["reason"]) for x in r] == [
+        ("bus_note", 95.0, False, False, "confident_refused")], r
+    print("ok confident_refused: tainted confident bus_note -> nothing ran, one row reason confident_refused")
+
+
 def test_lane():
     out = go([{"do": "propose", "args": {"kind": "reply", "text": "Hi! Tours are Tue. Reply STOP to opt out." + "x" * 900,
                                          "contact_id": "c1"}}], source="parents")
@@ -129,5 +142,6 @@ if __name__ == "__main__":
     test_gate()
     test_exempt_and_env()
     test_log()
+    test_confident_refused()
     test_lane()
     test_lane_malicious()

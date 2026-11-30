@@ -79,6 +79,18 @@ class DaycareAdsHonestyTest(unittest.TestCase):
         self.assertEqual(out["next"], [])
         self.assertNotIn("Bloom", repr(out))
 
+    def test_ad_concept_invented_phone_and_hours_are_flagged(self):
+        """Ad copy may only carry verified phone/hours (master info). Invented ones get a flag, concept kept."""
+        import daycare_ads_studio as st
+        base = {"headline": "Now enrolling", "imagePrompt": "warm classroom, 1:1", "evidence": "x"}
+        bad = st._concept({**base, "primaryText": "Open 24/7! Call (215) 555-0199 today."}, 0, 1, False, "")
+        self.assertEqual(bad["flags"], ["unverified_phone", "unverified_hours"])
+        self.assertIn("FACT CHECK", bad["evidence"])
+        ok = st._concept({**base, "primaryText": "2318 Cecil B. Moore is open 24/7. Call (215) 236-5439 "
+                          "or text (267) 435-3389."}, 0, 1, False, "")
+        self.assertEqual(ok["flags"], [])
+        self.assertNotIn("FACT CHECK", ok["evidence"])
+
 
 if __name__ == "__main__":
     unittest.main()

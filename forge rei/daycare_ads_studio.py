@@ -40,6 +40,7 @@ owned, never reachable by any learn()) → the autopilot's stored market intel �
 """
 import json
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -271,6 +272,28 @@ def _parse_concepts(raw):
     return None
 
 
+# Fact guard: ad copy may carry only verified public phones/hours (brand/ATOB-MASTER-INFO.md). Phones reuse
+# the replies lane's list + the texting line; 24/7 is verified for 2318 Cecil B. Moore ONLY (never 921/1923).
+_TEXT_LINE = "2674353389"
+_OPEN_RE = re.compile(r"open\s+(?:until|till)\b", re.I)
+_247_RE = re.compile(r"24\s*/\s*7|24[\s-]*(?:hours?|hrs?)\b|open\s+24|round[\s-]the[\s-]clock", re.I)
+
+
+def _fact_flags(row):
+    """Names of unverified phone/hours claims in a concept's copy + overlay text ([] when clean)."""
+    text = " ".join(row[k] for k in ("hook", "headline", "primaryText", "imagePrompt", "imagePromptAlt"))
+    import daycare_replies as dr
+    ok = {p[-10:] for p in dr.ALLOWED_PHONES} | {_TEXT_LINE}
+    f = []
+    for m in dr._PHONE_RE.findall(text):
+        if re.sub(r"\D", "", m.upper().replace("KIDS", "5437"))[-10:] not in ok:
+            f.append("unverified_phone")
+            break
+    if _OPEN_RE.search(text) or (_247_RE.search(text) and "2318" not in text):
+        f.append("unverified_hours")
+    return f
+
+
 def _concept(item, i, now, packet_unknown, packet_err):
     if not isinstance(item, dict):
         return None
@@ -289,6 +312,9 @@ def _concept(item, i, now, packet_unknown, packet_err):
     if packet_unknown:      # creed backstop: no live packet → any cited number was invented
         row["evidence"] = "Unknown — no live ad data" + (f" ({packet_err})" if packet_err else "")
     row["evidence"] = row["evidence"] or "Unknown — no evidence cited"
+    row["flags"] = _fact_flags(row)
+    if row["flags"]:        # owner sees it before tapping; the concept is kept, never deleted
+        row["evidence"] += " | FACT CHECK: " + ", ".join(row["flags"]) + " — Unknown (not in the master facts)"
     row.update(id=f"idea{now}_{i}", createdAt=now, status="draft", imageUrl="", meta={}, assets=[])
     return row
 
