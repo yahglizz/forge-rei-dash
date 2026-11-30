@@ -7,7 +7,7 @@ After=grok-xvfb.service
 Type=simple
 User=grokbot
 Environment=DISPLAY=:99
-ExecStart=/bin/bash -lc '/usr/bin/x11vnc -display :99 -forever -shared -localhost -nopw & exec /usr/bin/websockify --web=/usr/share/novnc/ 127.0.0.1:6080 127.0.0.1:5900'
+ExecStart=/bin/bash -lc '/usr/bin/x11vnc -display :99 -forever -shared -localhost -rfbauth /home/grokbot/.vnc/passwd & exec /usr/bin/websockify --web=/usr/share/novnc/ 127.0.0.1:6080 127.0.0.1:5900'
 Restart=always
 RestartSec=3
 

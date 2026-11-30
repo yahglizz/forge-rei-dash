@@ -23,6 +23,7 @@ if ! id grokbot >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash grokbot
 fi
 install -d -o grokbot -g grokbot -m 0750 /home/grokbot/chrome-profile
+install -d -o grokbot -g grokbot -m 0700 /home/grokbot/.vnc
 
 if [[ -n ${1:-} ]]; then
   runuser -u grokbot -- python3 -m venv /home/grokbot/.venv
@@ -35,7 +36,8 @@ install -m 0644 systemd/grok-xvfb.service /etc/systemd/system/grok-xvfb.service
 install -m 0644 systemd/grok-chrome.service /etc/systemd/system/grok-chrome.service
 install -m 0644 systemd/grok-novnc.service /etc/systemd/system/grok-novnc.service
 systemctl daemon-reload
-systemctl enable --now grok-xvfb.service grok-chrome.service grok-novnc.service
+systemctl enable grok-novnc.service   # starts after you set the VNC password (README step 4)
+systemctl enable --now grok-xvfb.service grok-chrome.service
 
 if ! command -v tailscale >/dev/null 2>&1; then
   curl -fsSL https://tailscale.com/install.sh | sh   # official installer
@@ -45,3 +47,5 @@ echo 'Next: run tailscale up and authorize this host.'
 echo 'After Tailscale is connected, expose CDP only over Tailscale: tailscale serve --tcp 9222 tcp://127.0.0.1:9222'
 echo 'Expose noVNC only over Tailscale: tailscale serve --tcp 6080 tcp://127.0.0.1:6080'
 echo 'Set ufw to deny inbound by default; allow ssh and traffic arriving on tailscale0 only.'
+echo 'VNC password: you type it. Run: sudo -u grokbot x11vnc -storepasswd /home/grokbot/.vnc/passwd && sudo systemctl start grok-novnc'
+echo 'Tailscale ACL: allow tcp:9222 ONLY from the dashboard box tag, and tcp:6080 ONLY from your own devices. Never open either to the whole tailnet.'
