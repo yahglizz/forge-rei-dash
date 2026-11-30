@@ -65,7 +65,7 @@ def test_telegram_turn(sender, grok_error=None):
         system_fn, message, old_path, history_text = seam.call_args.args
         assert callable(system_fn) and callable(old_path)
         assert message == "hi" and history_text == "OPERATOR: Earlier message\n"
-        system.assert_called_once_with("solomon")
+        system.assert_not_called()                  # owner chat runs on the short pack; the long prompt is only the fallback
         ask.assert_called_once()
     else:
         seam.assert_not_called()

@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import threading
+import uuid
 import time
 from http.client import HTTPException
 from pathlib import Path
@@ -103,7 +104,7 @@ _USERMSG = '[data-testid="user-message"]'
 
 _ASK = '''
 import json, re, time
-url, prompt, limit, comp, rsel, umsg = {url}, {prompt}, {limit}, {comp}, {rsel}, {umsg}
+url, prompt, limit, comp, rsel, umsg, nonce = {url}, {prompt}, {limit}, {comp}, {rsel}, {umsg}, {nonce}
 tid = new_tab(url)
 try:
     wait_for_load()
@@ -115,7 +116,10 @@ try:
         print("GROK_LOGGED_OUT" if re.search(r"sign in|log in|sign up", body, re.I) else "GROK_NO_COMPOSER")
     else:
         js("document.querySelector(" + json.dumps(comp) + ").focus()")
-        n0 = js("document.querySelectorAll(" + json.dumps(umsg) + ").length") or 0
+        # grok only renders the last few bubbles, so a rising bubble COUNT never shows up in a long chat:
+        # we sent it when the newest user bubble carries our request id (bubbles keep the START of long text).
+        seen_js = ("(function(){{var u=document.querySelectorAll(" + json.dumps(umsg) + ");if(!u.length)return false;"
+                   "return (u[u.length-1].innerText||'').indexOf(" + json.dumps(nonce) + ")>=0}})()")
         for i in range(0, len(prompt), 1500):   # one huge insert times out in the editor; chunks do not
             js("document.execCommand('insertText', false, " + json.dumps(prompt[i:i + 1500]) + ")")
         prev_len = -1   # a long insert keeps rendering after execCommand returns: Enter too early is swallowed
@@ -130,7 +134,7 @@ try:
             press_key("Enter")
             for _ in range(20 if attempt == 0 else 12):
                 wait(1)
-                if (js("document.querySelectorAll(" + json.dumps(umsg) + ").length") or 0) > n0:
+                if js(seen_js):
                     sent = True
                     break
             if sent:
@@ -237,12 +241,13 @@ def _grok_ask(system, user, bot="parents", timeout=None):
     timeout = timeout or int(os.environ.get("FORGE_GROK_TIMEOUT") or 120)
     iso = ("NEW REQUEST. Forget every earlier message and family in this chat. Use ONLY the text below. "
            "Do not take any action on your computer. Do not open links, search the web or run code.\n\n")
-    prompt = iso + (system + "\n\n---\n\n" if system else "") + user
+    nonce = "req-" + uuid.uuid4().hex[:10]
+    prompt = "REQUEST ID " + nonce + ". " + iso + (system + "\n\n---\n\n" if system else "") + user
     cap = int(os.environ.get("FORGE_GROK_MAX_PROMPT") or 60000)
     if len(prompt) > cap:
         raise RuntimeError("prompt too long for grok (%d > %d chars)" % (len(prompt), cap))
     script = _ASK.format(url=json.dumps(_url(bot)), prompt=json.dumps(prompt, ensure_ascii=False),
-                         limit=timeout, comp=json.dumps(_COMPOSER),
+                         limit=timeout, comp=json.dumps(_COMPOSER), nonce=json.dumps(nonce),
                          rsel=json.dumps(os.environ.get("FORGE_GROK_REPLY_SEL") or _SCROLLER), umsg=json.dumps(_USERMSG))
     for attempt in range(2):   # the editor sometimes times out on a long insert: one fresh tab, one more try
         with _lock(bot):

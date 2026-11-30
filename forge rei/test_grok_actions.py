@@ -124,7 +124,8 @@ def test_seam_modes():
             mock.patch("grokbot_status.status", return_value={
                 "mode": "grok", "grok": {"ok": True}, "claude": None, "fallback": "none"}):
         out = ga.owner_chat(sysf, "status?", old)
-    assert seen["system"].startswith("SYS") and seen["system"].rstrip().endswith(ga.caveman.employee_block().rstrip())
+    assert seen["system"].startswith("# ATOB-BOT: how you work") and "Job: you are Owner Desk" in seen["system"]
+    assert not sysf.called and seen["system"].rstrip().endswith(ga.caveman.employee_block().rstrip())   # short pack, not the director prompt
     assert "KNOWLEDGE:" in seen["user"] and seen["bot"] == "owner"
     assert out["reply"].startswith("Tagged.\nDone: read bot status") and "```" not in out["reply"], out
     assert "claude unused" in out["reply"], out
@@ -238,8 +239,15 @@ def test_system_capped_employee_last():
     from unittest import mock
     with mock.patch("grok_context.context_block", return_value=""):
         system, _u, _t = ga._prompt(lambda: "X" * 90000, "hi", "", None)
-    assert len(system) < 34000 and system.rstrip("\n").endswith(ga.caveman.employee_block().rstrip("\n")[-40:]), len(system)
-    print("ok system cap: 90K director prompt trimmed, employee style still last")
+        assert len(system) < 8000 and "X" * 50 not in system, len(system)         # the short pack, not the 90K prompt
+        assert system.rstrip("\n").endswith(ga.caveman.employee_block().rstrip("\n")[-40:])
+        with mock.patch.dict(os.environ, {"FORGE_GROK_OWNER_FULL": "1"}):
+            full, _u, _t = ga._prompt(lambda: "X" * 90000, "hi", "", None)
+        assert 17000 < len(full) < 20500 and full.rstrip("\n").endswith(ga.caveman.employee_block().rstrip("\n")[-40:]), len(full)
+        with mock.patch.object(ga, "PACK", ga.PACK / "nope"):                      # no pack on disk: old long prompt
+            old, _u, _t = ga._prompt(lambda: "X" * 90000, "hi", "", None)
+        assert len(old) > 17000
+    print("ok system: short pack by default, long director prompt trimmed as the fallback, employee style last")
 
 
 test_system_capped_employee_last()
