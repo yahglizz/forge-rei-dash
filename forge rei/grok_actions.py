@@ -19,7 +19,8 @@ Receipts are written by CODE (caveman.receipt); the model never narrates what wa
 CONFIDENCE GATE (owner rule: act only when >90% sure): in owner_chat every write needs "confidence" >=
 FORGE_GROK_MIN_CONF (default 90). Missing, non-number or lower -> nothing runs; a ✅ card asks the owner
 (the bot's "question"). Reads and read_status are exempt. Passing the gate only reaches the SAME tiers.
-Every decision is one row in marcus_state/grok_conf_log.jsonl (conf_rows() reads it).
+Every decision that reaches run() is one row in marcus_state/grok_conf_log.jsonl (conf_rows() reads it);
+reads done inside the chat loop are not logged.
 PROMPT-INJECTION RULE: only source == "owner_chat" can run a write. Any other source is a lane bot that
 reads parent text: reads + propose cards only, always tainted. The parent-reply drafting path only
 calls parse() to strip blocks; it never calls run().

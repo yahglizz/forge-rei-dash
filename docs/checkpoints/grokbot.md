@@ -63,10 +63,15 @@ After deploy, confirm `/opt/forge/.deployed_sha`, `forge-reios` and `/api/health
 
 ## 2026-11-30 — confidence gate, lane propose, daily audit
 
-Status: built + tested locally (all checkpoint tests + new tests pass), NOT deployed, NOT live-verified.
+Status: deployed (`ab85b38`) and live-probed on the box 2026-11-30. All checkpoint tests + new tests pass.
+Live E2E (Haiku read-only checks + Sonnet owner-chat probes through `POST /api/hub/chat`, no sends, probe card cancelled):
+- Read-only question ("families per stage"): 200, `via: grok`, stage counts returned, no `action` leakage, no fallback.
+- Unconfirmed write (tag on a fake contact): Grok said confidence 20, gate wrote `low_conf, ran=False, asked=True`, nothing executed, one ask card.
+- `GET /api/daycare/audit` serves real data through the real `do_GET` path (a route shadowed by `_handle_daycare_get` was found and fixed in `ab85b38`); 0 phones/emails in the output.
+- NOT live-tested: the >= 90 confident-write path (unit-tested only), the 8 AM audit block (first post 2026-12-01 08:00 ET), payments/revive/brief/ads bots (status probes only parents and owner).
 
 - **Confidence gate.** `FORGE_GROK_MIN_CONF` (default 90). Bot confidence >= 90 runs through the normal tiers. Anything under 90, or missing/malformed, becomes an owner-tap "ask" card carrying the bot's question. Reads are exempt.
-- **Gate log.** `marcus_state/grok_conf_log.jsonl`. Schema: `t, do, conf, source, ran, asked, reason`. No family text.
+- **Gate log.** `marcus_state/grok_conf_log.jsonl`. Schema: `t, do, conf, source, ran, asked, reason`. No family text. Logs actions that go through `run()` (writes, `read_status`, lane proposals). Reads done inside the chat loop (`api_get`, `find_people`) are NOT logged.
 - **Lane bots propose only.** Lane bots (parents, payments, revive, brief, ads) may only read and `propose`, which yields an owner-tap card only. Wired via `lane_strip` in `forge rei/daycare_replies.py`. No write from a lane.
 - **Daily audit.** `forge rei/daycare_audit.py` (code only). `GET /api/daycare/audit`. Toggle `FORGE_DAYCARE_AUDIT` (default 1). Short block in the 8 AM `#forge-daycare` brief via `slack_briefs.audit_block`.
 - **Orion review.** `review_daycare` in `forge rei/mission_control_agent.py`. No Claude calls. Optional Grok polish via `?polish=1`. Recommends only.
