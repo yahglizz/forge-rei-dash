@@ -141,10 +141,12 @@ def draft_revive(contact, ev, now, key=None):
     waiting = bool(ev and ev[-1]["dir"] == "inbound")
     why = ("The parent's last text was never answered." if waiting
            else "We texted last and they have not replied.")
-    out = daycare_replies._parse(daycare_llm.draft(
+    import grok_actions
+    raw = daycare_llm.draft(
         daycare_replies._system(), base + "\n\n" + _TASK.format(why=why),
-        max_tokens=500, model=daycare_replies.MODEL, bot="revive", key=key))
-    text = str(out.get("draft") or "").strip()
+        max_tokens=500, model=daycare_replies.MODEL, bot="revive", key=key)
+    out = daycare_replies._parse(grok_actions.parse(raw)[0])     # parent text in prompt: action blocks never run
+    text = daycare_llm.strip_stop(grok_actions.parse(str(out.get("draft") or ""))[0].strip())
     if not text:
         raise ValueError("empty revive draft")
     return {"action": "draft", "category": "revive", "draft": text,

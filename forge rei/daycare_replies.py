@@ -534,6 +534,16 @@ def _timeline(contact):
         return ""
 
 
+_PAY_RE = re.compile(r"\b(pay|paid|payment|invoice|balance|owe|owed|tuition|bill|billing|copay|co-pay|charge[ds]?|"
+                     r"refund|late fee|autopay|receipt)\b", re.I)
+
+
+def _bot_for(ev):
+    """Grok bot lane: the Payments bot for a thread whose last parent text is about money, else Parents."""
+    ins = [e for e in ev if e["dir"] == "inbound"]
+    return "payments" if ins and _PAY_RE.search(str(ins[-1].get("body") or "")) else "parents"
+
+
 def draft_reply(contact, ev, now, key=None):
     """One Claude call -> {action, category, draft, why, unknowns, flags, model}."""
     if key is None:
@@ -541,7 +551,8 @@ def draft_reply(contact, ev, now, key=None):
         key = daycare_director._solomon_key()
     if not key and daycare_llm.claude_needed():
         raise RuntimeError("no Anthropic key for Solomon (SOLOMON_ANTHROPIC_API_KEY / ANTHROPIC_API_KEY)")
-    raw = daycare_llm.draft(_system(), _prompt(contact, ev, now), max_tokens=700, model=MODEL, key=key)
+    raw = daycare_llm.draft(_system(), _prompt(contact, ev, now), max_tokens=700, model=MODEL, key=key,
+                            bot=_bot_for(ev))
     import grok_actions
     raw = grok_actions.parse(raw)[0]     # parent text is in this prompt: action blocks are stripped, never run
     out = _parse(raw)

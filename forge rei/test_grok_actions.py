@@ -137,6 +137,44 @@ def test_seam_modes():
     print("ok seam: Claude, Grok receipts, outage with and without fallback, shadow logs only")
 
 
+def test_read_loop():
+    """Grok asks for a read, the box runs it through dash_live and asks again with the result."""
+    old = mock.Mock(return_value={"reply": "claude"})
+    sysf = mock.Mock(return_value="SYS")
+    prompts, reads = [], []
+
+    def ask(system, user, bot):
+        prompts.append(user)
+        if len(prompts) == 1:
+            return "Looking.\n" + blk({"do": "api_get", "args": {"path": "/api/daycare/x", "query": {"a": 1}}}) \
+                   + blk({"do": "tag_add", "args": {"contact": "c1", "tag": "t"}})
+        return "3 tours this week."
+
+    def rt(name, inp, agent):
+        reads.append((name, inp))
+        dash_live._TL.c["tainted"] = True
+        return {"tours": 3}
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none"}), \
+            mock.patch("grok_context.context_block", return_value=""), \
+            mock.patch.object(daycare_llm, "_grok_ask", ask), \
+            mock.patch.object(dash_live, "run_tool", rt):
+        out = ga.owner_chat(sysf, "tours?", old)
+    assert out["reply"] == "3 tours this week.", out                      # round-1 write dropped, not run
+    assert reads == [("api_get", {"path": "/api/daycare/x", "query": {"a": "1"}})], reads
+    assert "READ RESULTS" in prompts[1] and '"tours":3' in prompts[1] and prompts[1].rstrip().endswith("YOU:")
+    assert getattr(dash_live._TL, "c", None) is None                      # collector closed
+    # endless reads stop at MAX_ROUNDS and never run writes
+    n = []
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none"}), \
+            mock.patch("grok_context.context_block", return_value=""), \
+            mock.patch.object(daycare_llm, "_grok_ask",
+                              lambda s, u, b: n.append(1) or blk({"do": "find_people", "args": {"q": "a"}})), \
+            mock.patch.object(dash_live, "run_tool", lambda *a: {"p": []}):
+        ga.owner_chat(sysf, "who", old)
+    assert len(n) == ga.MAX_ROUNDS, n
+    print("ok read loop: read runs, result fed back, bounded rounds")
+
+
 def test_harness_script_is_injection_safe():
     """A prompt with quotes, triple quotes, PY, backslashes and newlines must stay one Python string."""
     hostile = 'a\'\'\' """ PY\nEOF\n"); import os; os.system("x") #\\   end'
@@ -182,6 +220,7 @@ if __name__ == "__main__":
     test_run_tiers()
     test_parent_injection_never_executes()
     test_seam_modes()
+    test_read_loop()
     test_harness_script_is_injection_safe()
 
 

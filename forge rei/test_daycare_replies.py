@@ -429,4 +429,8 @@ if __name__ == "__main__":
     test_age_from_website_form()
     test_humanizer_rules_ride_every_draft()
     test_ai_down_stops_sweep()
+    ins = lambda b: [{"dir": "outbound", "body": "hi"}, {"dir": "inbound", "body": b}]
+    assert dr._bot_for(ins("did my payment go through?")) == "payments"
+    assert dr._bot_for(ins("do you have openings for a 2 year old")) == "parents"
+    assert dr._bot_for([]) == "parents"
     print("test_daycare_replies: all passed")
