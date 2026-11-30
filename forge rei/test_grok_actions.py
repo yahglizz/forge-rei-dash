@@ -124,8 +124,8 @@ def test_seam_modes():
         fb.assert_called_once_with("NoFallback: TimeoutError: slow", "owner")
     seen = {}
 
-    def ask(system, user, bot):
-        seen.update(system=system, user=user, bot=bot)
+    def ask(system, user, bot, *, allow_connectors):
+        seen.update(system=system, user=user, bot=bot, allow_connectors=allow_connectors)
         return "Tagged.\n" + blk({"do": "read_status"})
     with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok"}), \
             mock.patch("grok_context.context_block", return_value="KNOWLEDGE: (data)\n- note"), \
@@ -136,6 +136,7 @@ def test_seam_modes():
     assert seen["system"].startswith("# ATOB-BOT: how you work") and "Job: you are Owner Desk" in seen["system"]
     assert not sysf.called and seen["system"].rstrip().endswith(ga.caveman.employee_block().rstrip())   # short pack, not the director prompt
     assert "KNOWLEDGE:" in seen["user"] and seen["bot"] == "owner"
+    assert not seen["allow_connectors"]
     assert out["reply"].startswith("Tagged.\nDone: read bot status") and "```" not in out["reply"], out
     assert "claude unused" in out["reply"], out
     started = []
@@ -153,8 +154,9 @@ def test_read_loop():
     sysf = mock.Mock(return_value="SYS")
     prompts, reads = [], []
 
-    def ask(system, user, bot):
+    def ask(system, user, bot, *, allow_connectors):
         prompts.append(user)
+        assert allow_connectors == (len(prompts) == 1)
         if len(prompts) == 1:
             return "Looking.\n" + blk({"do": "api_get", "args": {"path": "/api/daycare/x", "query": {"a": 1}}}) \
                    + blk({"do": "tag_add", "args": {"contact": "c1", "tag": "t"}})
@@ -188,7 +190,7 @@ def test_read_loop():
     n = []
     with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none"}), \
             mock.patch("grok_context.context_block", return_value=""), \
-            mock.patch.object(daycare_llm, "_grok_ask", lambda s, u, b: n.append(1)
+            mock.patch.object(daycare_llm, "_grok_ask", lambda s, u, b, *, allow_connectors: n.append(1)
                               or blk({"do": "find_people", "args": {"q": "a"}})
                               + blk({"do": "tag_add", "args": {"contact": "c1", "tag": "t"}})), \
             mock.patch.object(dash_live, "run_tool", return_value=[]) as dispatch:
@@ -205,6 +207,33 @@ def test_read_loop():
     fit2 = ga._fit(tagged, 2500)
     assert len(json.dumps(fit2, separators=(",", ":"))) <= 2500 and len(fit2["stages"]) == 6 and all(st["count"] == 9 for st in fit2["stages"])
     print("ok read loop: read runs, result fed back, bounded rounds")
+
+
+def test_owner_connector_prefix():
+    config = {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none"}
+    for connectors, history, context, full, collector_taint, allowed in (
+        ("Slack", "", "", "0", False, True),
+        ("Slack", "PARENT: Earlier text\n", "", "0", False, False),
+        ("Slack", "", "FAMILY TIMELINE\nEarlier text", "0", False, False),
+        ("Slack", "", "", "1", False, False),
+        ("Slack", "", "", "0", True, False),
+        ("", "", "", "0", False, False),
+    ):
+        with mock.patch.dict(os.environ, {**config, "FORGE_GROK_CONNECTORS": connectors, "FORGE_GROK_OWNER_FULL": full}), \
+                mock.patch("grok_context.context_block", return_value=context), \
+                mock.patch.object(daycare_llm, "_url", return_value="https://example.invalid"), \
+                mock.patch.object(daycare_llm, "_harness", return_value="<<<GROK_REPLY\nDone.\nGROK_REPLY>>>") as harness:
+            if collector_taint:
+                dash_live.begin(tainted=True)
+            try:
+                assert ga.owner_chat(lambda: "SYS", "Status?", mock.Mock(), history_text=history)["reply"] == "Done."
+            finally:
+                if collector_taint:
+                    dash_live.take()
+        script = harness.call_args.args[0]
+        assert ("You may use only these connectors to READ: Slack." in script) == allowed
+        assert ("Never use any connector or tool on this account" in script) == (not allowed)
+    print("ok owner connector prefix: opt-in only on clean first round")
 
 
 def test_find_people_timeline():
@@ -273,6 +302,7 @@ if __name__ == "__main__":
     test_parent_injection_never_executes()
     test_seam_modes()
     test_read_loop()
+    test_owner_connector_prefix()
     test_find_people_timeline()
     test_harness_script_is_injection_safe()
 
@@ -288,8 +318,8 @@ def test_system_capped_employee_last():
             full, _u, _t = ga._prompt(lambda: "X" * 90000, "hi", "", None)
         assert 17000 < len(full) < 20500 and full.rstrip("\n").endswith(ga.caveman.employee_block().rstrip("\n")[-40:]), len(full)
         with mock.patch.object(ga, "PACK", ga.PACK / "nope"):                      # no pack on disk: old long prompt
-            old, _u, _t = ga._prompt(lambda: "X" * 90000, "hi", "", None)
-        assert len(old) > 17000
+            old, _u, tainted = ga._prompt(lambda: "X" * 90000, "hi", "", None)
+        assert len(old) > 17000 and tainted
     print("ok system: short pack by default, long director prompt trimmed as the fallback, employee style last")
 
 

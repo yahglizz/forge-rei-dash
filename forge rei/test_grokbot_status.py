@@ -92,10 +92,13 @@ by = {b["id"]: b for b in s["bots"]}
 assert list(by) == ["parents", "payments", "revive", "brief", "ads", "owner"], list(by)
 assert by["owner"]["tools"] == ["Slack", "Stripe"] and all(by[k]["tools"] == [] for k in by if k != "owner"), by
 assert by["parents"]["lastOk"] is True and by["owner"]["lastOk"] is False and by["payments"]["lastAt"] is None
-assert by["owner"]["lastErr"].startswith("TimeoutError") and by["parents"]["toolsPolicy"].startswith("none")
+assert by["owner"]["lastErr"].startswith("TimeoutError")
+assert by["owner"]["toolsPolicy"] == "shared account, prompt allows reads on a clean first round"
+assert all(by[k]["toolsPolicy"] == "shared account, prompt forbids use" for k in by if k != "owner")
 del os.environ["FORGE_GROK_CONNECTORS"]
-assert {b["id"]: b for b in g.status(None, fresh=True)["bots"]}["owner"]["tools"] == ["none confirmed"]
-print("ok   passes daycare_llm health through; cached 30 s; no secrets; six-bot roster with tools only on Owner Desk")
+owner = {b["id"]: b for b in g.status(None, fresh=True)["bots"]}["owner"]
+assert owner["tools"] == [] and owner["toolsPolicy"] == "shared account, prompt forbids use"
+print("ok   passes daycare_llm health through; cached 30 s; no secrets; six-bot roster shows connector prompt policy")
 
 # 5. alert hook: installs, posts once, dedupes within the hour, never raises
 fresh()

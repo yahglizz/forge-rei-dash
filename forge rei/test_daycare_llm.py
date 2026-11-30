@@ -227,19 +227,27 @@ def t_grok_transport():
 
 
 def t_connectors_prefix():
-    strict = "Do not take any action on your computer. "
+    strict = ("Do not take any action on your computer. "
+              "Never use any connector or tool on this account (Gmail, Slack, Stripe, GoHighLevel, "
+              "DigitalOcean, Vercel, GitHub, X, web search). They are not yours. ")
     owner = "You may use only these connectors to READ: Slack, Stripe. Never send, charge, post, delete or deploy with them. "
-    cases = [("owner", "Slack, Stripe", owner), ("owner", "", strict)]
-    cases += [(bot, "Slack, Stripe", strict) for bot in ("parents", "payments", "revive", "brief", "ads")]
-    for bot, connectors, actions in cases:
+    cases = [
+        ("owner", "Slack, Stripe", {"allow_connectors": True}, owner),
+        ("owner", "Slack, Stripe", {"allow_connectors": False}, strict),
+        ("owner", "Slack, Stripe", {}, strict),
+        ("owner", "", {"allow_connectors": True}, strict),
+    ]
+    cases += [(bot, "Slack, Stripe", {"allow_connectors": True}, strict)
+              for bot in ("parents", "payments", "revive", "brief", "ads")]
+    for bot, connectors, kwargs, actions in cases:
         with mock.patch.dict(os.environ, {"FORGE_GROK_CONNECTORS": connectors}), \
                 mock.patch.object(dl.uuid, "uuid4", return_value=mock.Mock(hex="1234567890")), \
                 mock.patch.object(dl, "_harness", return_value="<<<GROK_REPLY\nhello\nGROK_REPLY>>>\n") as harness:
-            dl._grok_ask("SYS", "USR", bot)
+            dl._grok_ask("SYS", "USR", bot, **kwargs)
         prompt = ("REQUEST ID req-1234567890. NEW REQUEST. Forget every earlier message and family in this chat. "
                   "Use ONLY the text below. " + actions + "Do not open links, search the web or run code.\n\n"
                   "SYS\n\n---\n\nUSR")
-        assert json.dumps(prompt) in harness.call_args.args[0], bot
+        assert json.dumps(prompt) in harness.call_args.args[0], (bot, connectors, kwargs)
 
 
 def t_cdp_targets():
@@ -402,7 +410,7 @@ for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_
                  ("shadow returns claude, logs grok", t_shadow), ("grok falls back to claude + hook", t_grok_fallback),
                  ("grok-only raises and records outage without calling Claude", t_grok_no_fallback),
                  ("strip_stop", t_strip_stop), ("grok transport (mocked)", t_grok_transport),
-                 ("connectors are read-only and owner-only; empty env keeps the strict prefix", t_connectors_prefix),
+                 ("connector wording needs owner, opt-in and permission for this round", t_connectors_prefix),
                  ("CDP target override, shared fallback, and local default", t_cdp_targets),
                  ("CDP outage falls back and is distinct from logout", t_host_unreachable),
                  ("health never raises", t_health),

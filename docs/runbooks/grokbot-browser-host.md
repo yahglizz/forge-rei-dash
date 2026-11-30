@@ -31,13 +31,16 @@ needed for Replies, Revive, Brief, Ads or Solomon's chat. When Grok is down noth
 
 ## Bot access (2026-11-30)
 
-- **ATOB Parents, Payments, Revive, Brief, and Ads** receive untrusted family text. Keep bot logins and connectors off for these lanes.
-  Their prompts forbid computer actions, opening links, web search, and code execution. Grok drafts require the owner's tap.
+- **ATOB Parents, Payments, Revive, Brief, and Ads** receive untrusted family text. Keep their bot computers signed out.
+  The prompt prefix is the only guard against native connector use. FORGE never runs action blocks from these lanes.
+  Grok drafts require the owner's tap.
 - **Owner Desk** handles the owner's chat and may receive family data from approved FORGE read tools. Signing in to the host Chrome
   gives the harness access to grok.com. The bot UI has no known sign-in path for the bot's own computer.
-- The grok.com **Connect apps** sidebar configures connectors at the account level. Per-bot availability is unconfirmed. After the owner
-  verifies which connectors Owner Desk can read, set `FORGE_GROK_CONNECTORS` to those names. The flag lists them in status and permits
-  read-only use in the Owner Desk prompt. It does not enforce permissions in grok.com.
+- The grok.com **Connect apps** sidebar configures connectors at the account level. On 2026-11-30, both Parents and Owner Desk listed
+  Gmail, Google Calendar, Slack, Stripe, GoHighLevel, Supabase, Vercel, DigitalOcean, GitHub and X when asked. The owner chose to leave
+  them connected. Leave `FORGE_GROK_CONNECTORS` unset unless the owner opts in. The flag lists the chosen connectors in status and
+  enables read-only wording on a clean first round of Owner Desk chat. History, lookup data and follow-up reads use the strict prefix.
+  Connector permissions are set in grok.com.
 - The transport rejects replies containing an email or a 10+ digit number absent from the request. In Grok-only mode the draft is paused
   on that failure. Each bot uses a shared chat thread, so the per-request reset is a prompt instruction.
 

@@ -253,13 +253,14 @@ def _prompt(system_fn, message, history_text, contact_id):
     # Owner Desk runs on the short pack (ATOB-BOT.md + owner lane). FORGE_GROK_OWNER_FULL=1 or a missing pack
     # falls back to Solomon's long director prompt, trimmed. The employee style always goes LAST.
     base = "" if os.environ.get("FORGE_GROK_OWNER_FULL") == "1" else _pack("owner")
-    if not base:
+    uses_long_prompt = not base
+    if uses_long_prompt:
         base = system_fn()[:int(os.environ.get("FORGE_GROK_SYSTEM_CAP") or 18000)]
     system = base + _routes_note() + caveman.employee_block()
     ctx = grok_context.context_block(message, contact_id)
     user = (history_text or "") + f"OPERATOR: {message}\n" + (("\n" + ctx + "\n") if ctx else "") + "YOU:"
-    # tainted = outside text may be in the prompt: this turn's lookup, or any earlier thread row (rows carry no clean flag here)
-    return system, user, bool(ctx) or bool((history_text or "").strip())
+    # The long prompt can include live briefs and stored task text.
+    return system, user, uses_long_prompt or bool(ctx) or bool((history_text or "").strip())
 
 
 def _squeeze(v, depth=0):
@@ -335,7 +336,7 @@ def _converse(system, user, tainted):
     Every read taints the turn (fixed, not dash_live's per-route heuristic), so later writes become taps."""
     import dash_live
     for rnd in range(MAX_ROUNDS):
-        text = daycare_llm._grok_ask(system, user, BOT)
+        text = daycare_llm._grok_ask(system, user, BOT, allow_connectors=not tainted)
         if not (text or "").strip():
             raise RuntimeError("empty grok reply")
         clean, acts = parse(text)
@@ -372,12 +373,15 @@ def owner_chat(system_fn, message, old_path, history_text="", contact_id=None):
             daycare_llm._event("shadow_error", type(e).__name__, BOT)
         return out
     import dash_live
-    own = getattr(dash_live._TL, "c", None) is None          # Slack/Telegram: no request collector yet
+    collector = getattr(dash_live._TL, "c", None)
+    own = collector is None          # Slack/Telegram: no request collector yet
     try:
         try:
             system, user, tainted = _prompt(system_fn, message, history_text, contact_id)
             if own:
                 dash_live.begin(tainted=tainted)
+            else:
+                tainted = tainted or bool(collector.get("tainted"))
             clean, acts, tainted = _converse(system, user, tainted)
         except Exception as e:  # noqa: BLE001 - apply fallback policy to any Grok failure
             reason = f"{type(e).__name__}: {e}"

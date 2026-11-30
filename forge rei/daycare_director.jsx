@@ -54,7 +54,7 @@ function DdrGrokDesk() {
       <span className="dc-severity" style={{ background: b.lastOk === false ? "#EF4444" : b.lastOk ? "#22C55E" : "#64748B" }} />
       <div>
         <b style={{ fontWeight: 500 }}>{b.name}</b> <span className="faint">· {b.job}</span>
-        <div className="faint">Tools: {b.tools && b.tools.length ? b.tools.join(", ") : b.toolsPolicy} · {ago(b.lastAt)}{b.lastOk === false && b.lastErr ? " · " + b.lastErr : ""}</div>
+        <div className="faint">Connectors: {b.toolsPolicy}{b.tools && b.tools.length ? " · " + b.tools.join(", ") : ""} · {ago(b.lastAt)}{b.lastOk === false && b.lastErr ? " · " + b.lastErr : ""}</div>
       </div>
     </div>)}</div>
     {la && <div className="faint" style={{ marginTop: 8 }}>Last action {ago(la.t)}: {la.actions} · {la.receipt}</div>}

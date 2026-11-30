@@ -244,10 +244,10 @@ def last():
     return {k: dict(v) for k, v in _LAST.copy().items()}
 
 
-def _grok_ask(system, user, bot="parents", timeout=None):
+def _grok_ask(system, user, bot="parents", timeout=None, *, allow_connectors=False):
     """Ask grok.com (the bot's own tab) and return the reply text. Raises on anything but a reply."""
     try:
-        text = _grok_ask_raw(system, user, bot, timeout)
+        text = _grok_ask_raw(system, user, bot, timeout, allow_connectors=allow_connectors)
     except Exception as e:  # noqa: BLE001 - recorded, then re-raised for the caller's fallback policy
         _LAST[bot] = {"t": time.time(), "ok": False, "err": f"{type(e).__name__}: {e}"[:120]}
         raise
@@ -255,12 +255,15 @@ def _grok_ask(system, user, bot="parents", timeout=None):
     return text
 
 
-def _grok_ask_raw(system, user, bot="parents", timeout=None):
+def _grok_ask_raw(system, user, bot="parents", timeout=None, *, allow_connectors=False):
     timeout = timeout or int(os.environ.get("FORGE_GROK_TIMEOUT") or 120)
-    connectors = os.environ.get("FORGE_GROK_CONNECTORS", "").strip() if bot == "owner" else ""
+    connectors = os.environ.get("FORGE_GROK_CONNECTORS", "").strip() if bot == "owner" and allow_connectors else ""
+    # ponytail: connectors are account-level. This prefix only instructs the model.
     actions = (f"You may use only these connectors to READ: {connectors}. "
                "Never send, charge, post, delete or deploy with them. " if connectors else
-               "Do not take any action on your computer. ")
+               "Do not take any action on your computer. "
+               "Never use any connector or tool on this account (Gmail, Slack, Stripe, GoHighLevel, "
+               "DigitalOcean, Vercel, GitHub, X, web search). They are not yours. ")
     iso = ("NEW REQUEST. Forget every earlier message and family in this chat. Use ONLY the text below. "
            + actions + "Do not open links, search the web or run code.\n\n")
     nonce = "req-" + uuid.uuid4().hex[:10]
