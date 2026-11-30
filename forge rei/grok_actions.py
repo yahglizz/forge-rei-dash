@@ -177,7 +177,8 @@ def _prompt(system_fn, message, history_text, contact_id):
     system = system_fn() + caveman.employee_block()          # employee style LAST
     ctx = grok_context.context_block(message, contact_id)
     user = (history_text or "") + f"OPERATOR: {message}\n" + (("\n" + ctx + "\n") if ctx else "") + "YOU:"
-    return system, user, bool(ctx)
+    # tainted = outside text may be in the prompt: this turn's lookup, or any earlier thread row (rows carry no clean flag here)
+    return system, user, bool(ctx) or bool((history_text or "").strip())
 
 
 def owner_chat(system_fn, message, old_path, history_text="", contact_id=None):
