@@ -30,6 +30,8 @@ def test_parse():
     assert [a["do"] for a in a2] == ["read_status"] and " ".join(c2.split()) == "Checking. Done.", (c2, a2)
     c3, a3 = ga.parse('action\n{"do":"bus_note","args":{"text":"a {b}"}}')
     assert a3[0]["args"]["text"] == "a {b}" and c3 == "", (c3, a3)
+    c4, a4 = ga.parse('Fix: try leads. action {"do":"api_get","args":{"path":"/api/daycare/leads"}}\nNeeds you: nothing')
+    assert [a["do"] for a in a4] == ["api_get"] and "action" not in c4 and "{" not in c4, (c4, a4)
     assert ga.parse("the action {not json} ok")[1] == [] and ga.parse("no action here")[1] == []
     print("ok parse: blocks stripped, malformed dropped, allowlist, cap 3, bare action json")
 

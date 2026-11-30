@@ -48,7 +48,7 @@ _BLOCK = re.compile(r"```[ \t]*action\b[ \t]*\n?(.*?)```", re.S | re.I)
 
 
 # grok.com's page text drops the ``` fences: a code block reads back as "action" then the JSON.
-_BARE = re.compile(r"(?im)^[ \t]*action[ \t]*\n?[ \t]*(?=\{)")
+_BARE = re.compile(r"(?i)(?<![A-Za-z0-9_])action[ \t]*\n?[ \t]*(?=\{)")   # anywhere in a line, not inside a word
 
 
 def _bare(text):
