@@ -882,10 +882,15 @@ def chat_local(agent, message, origin, history=None):
     gates. Blocks WALL_SECONDS + STOP_GRACE at most, then stops the job. Never raises.
     origin "dash", "telegram" or "slack". history = the caller's context, else the shared thread.
     -> {reply, agent, job} (+ actions/done/consults for "dash"; "telegram"/"slack" cards already went out), or
-    None = the caller runs its old path: flag off, refused, or the job failed before anything ran."""
+    None = the caller runs its old path: flag off, Grok mode, refused, or the job failed before anything ran."""
     if not chat_on():
         return None
     try:
+        import daycare_llm
+        if daycare_llm.mode() != "claude":
+            import agents_hub
+            if agents_hub.main_agent(agent) == "solomon":
+                return None
         import dash_live
         if not dash_live.enabled():            # FORGE_CHAT_LIVE=0 still means no chat tools
             return None

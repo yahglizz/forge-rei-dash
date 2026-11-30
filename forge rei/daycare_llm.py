@@ -178,11 +178,31 @@ def _harness(script, bot, timeout):
     return r.stdout
 
 
+_PII = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|\+?\d[\d\s().-]{8,}\d")
+
+
+def _leaks(text, *sources):
+    """First email or 10+ digit number in `text` that is not in `sources` (what we sent), else ''.
+    ponytail: catches phones/emails only; a name from another family is not detectable here, so every draft stays owner-tap."""
+    src = " ".join(x or "" for x in sources)
+    raw, digits = src.lower(), re.sub(r"\D", "", src)
+    for m in _PII.finditer(text or ""):
+        t = m.group(0)
+        if "@" in t:
+            if t.lower() not in raw:
+                return t
+        else:
+            d = re.sub(r"\D", "", t)
+            if len(d) >= 10 and d not in digits:
+                return t
+    return ""
+
+
 def _grok_ask(system, user, bot="parents", timeout=None):
     """Ask grok.com (the bot's own tab) and return the reply text. Raises on anything but a reply."""
     timeout = timeout or int(os.environ.get("FORGE_GROK_TIMEOUT") or 120)
     iso = ("NEW REQUEST. Forget every earlier message and family in this chat. Use ONLY the text below. "
-           "Do not take any action on your computer.\n\n")
+           "Do not take any action on your computer. Do not open links, search the web or run code.\n\n")
     prompt = iso + (system + "\n\n---\n\n" if system else "") + user
     script = _ASK.format(url=json.dumps(_url(bot)), prompt=json.dumps(prompt, ensure_ascii=False),
                          limit=timeout, comp=json.dumps(_COMPOSER),
@@ -199,6 +219,9 @@ def _grok_ask(system, user, bot="parents", timeout=None):
     text = (m.group(1) if m else "").strip()
     if not text:
         raise RuntimeError("empty grok reply")
+    leak = _leaks(text, system, user)
+    if leak:   # the bot's chat is one running thread: a phone/email we never sent means another family leaked in
+        raise RuntimeError("grok reply carried contact data not in the request")
     return text
 
 

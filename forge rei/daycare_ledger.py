@@ -206,8 +206,13 @@ def _payment_events(cid, contact, site):
     me = _key(contact.get("name") or contact.get("contactName")
               or " ".join(x for x in (contact.get("firstName"), contact.get("lastName")) if x))
     mine = {c for c, s in _centers().items() if s == site}
-    for i in _cached("invoices", _read_invoices) if me else []:
-        if i["center"] in mine and _key(i["child"]) == me and i["status"] in ("paid", "due", "overdue"):
+    rows = [i for i in (_cached("invoices", _read_invoices) if me else [])
+            if i["center"] in mine and _key(i["child"]) == me]
+    # ponytail: no stable id on invoices, so a child name shared by two families is ambiguous: show neither
+    if len({_key(i["parent_first"]) for i in rows}) > 1:
+        rows = []
+    for i in rows:
+        if i["status"] in ("paid", "due", "overdue"):
             paid = i["status"] == "paid"
             due = f", due {i['due_on']}" if i["due_on"] else ""
             ts = _sec(i["paid_at"]) if paid else _sec(i["due_on"])

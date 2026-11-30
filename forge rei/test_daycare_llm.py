@@ -282,12 +282,33 @@ def t_health():
         dl._PROBES.clear()
         setmode(None)
 
+@mock.patch.dict(os.environ, {"FORGE_GROK_CDP_PARENTS": "", "BU_CDP_URL": ""})
+def t_leak_guard_and_tap_only():
+    sys_, usr = "Call us 215-555-0100.", "parent texted from 267-555-0199 mail a@b.com"
+    for reply, bad in (("ok call 215-555-0100 or a@b.com", False), ("ok call 610 555 0142", True),
+                       ("write to other@family.com", True), ("tour Dec 3, 2026-12-03", False)):
+        out = "<<<GROK_REPLY\n%s\nGROK_REPLY>>>\n" % reply
+        with mock.patch.object(dl, "_harness", return_value=out):
+            try:
+                got = dl._grok_ask(sys_, usr, "parents")
+                assert not bad and got == reply, reply
+            except RuntimeError as e:
+                assert bad and "contact data" in str(e), (reply, e)
+    with mock.patch.object(dl, "_harness", return_value="<<<GROK_REPLY\nx\nGROK_REPLY>>>\n") as h:
+        dl._grok_ask("S", "U", "parents")
+        assert "Do not open links, search the web or run code." in h.call_args.args[0]
+    import daycare_replies as dr
+    with mock.patch.object(dr, "AUTO", True), mock.patch.object(dr.forge_ops, "paused", return_value=False), \
+         mock.patch.object(dr.daycare_leads, "in_hours", return_value=True), mock.patch.object(dr.daycare_llm, "mode", return_value="grok"):
+        assert dr.auto_send(object(), 1.0) == {"sent": 0, "skipped": "grok_drafts_are_tap_only"}
+
 
 for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_claude_never_touches_grok),
                  ("shadow returns claude, logs grok", t_shadow), ("grok falls back to claude + hook", t_grok_fallback),
                  ("strip_stop", t_strip_stop), ("grok transport (mocked)", t_grok_transport),
                  ("CDP target override, shared fallback, and local default", t_cdp_targets),
                  ("CDP outage falls back and is distinct from logout", t_host_unreachable),
-                 ("health never raises", t_health)):
+                 ("health never raises", t_health),
+                 ("leak guard, no-links prefix, grok drafts tap-only", t_leak_guard_and_tap_only)):
     run(name, fn)
 print("daycare_llm OK")

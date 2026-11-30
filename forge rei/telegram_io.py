@@ -1340,10 +1340,25 @@ def _partner_turn(chat_id, agent_id, text, reply_token=None, from_id=""):
             import telegram_agent
             # The gateway runs AUTO writes, so only the owner gets it. An allowlisted teammate stays on cards.
             # Stored rows are left for the job to read itself: it needs their `clean` flags for the Mac gate.
+            owner = agent_gateway.is_owner(from_id)
             out = (agent_gateway.chat_local(agent_id, text, "telegram", history=None if stored else hist)
-                   if agent_gateway.is_owner(from_id) else None)
+                   if owner else None)
             recorded = out is not None                 # that job recorded the turn + sent its cards
-            out = out or telegram_agent.chat(agent_id, text, hist, chat_id)
+            if not out:
+                def old_path():
+                    return telegram_agent.chat(agent_id, text, hist, chat_id)
+
+                use_grok = False
+                if owner and agent_id == "solomon":
+                    import daycare_llm
+                    use_grok = daycare_llm.mode() != "claude"
+                if use_grok:
+                    import agents_hub
+                    import grok_actions
+                    out = grok_actions.owner_chat(lambda: agents_hub._director_system("solomon"), text, old_path,
+                                                  agents_hub._history_block(hist))
+                else:
+                    out = old_path()
             reply, cards = out.get("reply") or "", out.get("cards") or []
             failed = bool(out.get("error"))
         except Exception as e:  # noqa: BLE001

@@ -115,6 +115,15 @@ def test_one_source_down():
     print("ok one source down")
 
 
+def test_shared_child_name_is_ambiguous():
+    twins = INVS + [inv(C921, "Maya Jones", "overdue", parent="Bea")]      # two families, one child name, same center
+    with readers(invs=twins):
+        kinds = [e["kind"] + e["status"] for e in dl.family_timeline(CID)["events"] if e["kind"] == "payment"]
+    assert not any(k.endswith("overdue") for k in kinds), "ambiguous name: no invoice shown"
+    with readers():
+        assert any(e["status"] == "overdue" for e in dl.family_timeline(CID)["events"]), "unambiguous still shown"
+
+
 def test_block_amounts_and_size():
     with readers():
         plain = dl.timeline_block(CID)
@@ -256,6 +265,7 @@ if __name__ == "__main__":
     test_normalize_and_order()
     test_one_source_down()
     test_block_amounts_and_size()
+    test_shared_child_name_is_ambiguous()
     test_amt_never_merged()
     test_digest_counts_and_amt()
     test_digest_text_cap_and_edges()

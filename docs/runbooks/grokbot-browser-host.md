@@ -23,3 +23,12 @@ xvfb or browser-harness installed there.
 5. `FORGE_DAYCARE_LLM=shadow`, restart `forge-reios`, watch `GET /api/grokbot/status`, compare `marcus_state/daycare_llm_shadow.jsonl`.
 6. Only after the owner OKs the shadow compare: `FORGE_DAYCARE_LLM=grok`.
 Kill switch: `FORGE_DAYCARE_LLM=claude` (default).
+
+## Logins by bot (security rule, 2026-11-30)
+A Grok bot reads text and has a computer. Parent texts are untrusted: a parent could write instructions meant for the bot.
+- **ATOB Parents, Payments, Revive, Brief, Ads** read parent- or family-derived text. Their computers get **no logins**: no Stripe,
+  GHL, Supabase, Slack, or email. They draft text only. Every ask also tells them not to open links, search the web or run code.
+- **Owner Desk** reads only the owner's own messages. It is the only bot whose computer may be logged in to anything, and only to
+  what the owner types in (read-only roles where the service has them).
+- Grok's reply is dropped (Claude takes over) if it contains an email or a 10+ digit number we did not send it; Grok drafts are never auto-sent.
+- Chat threads are shared per bot (one running chat). The per-ask "forget earlier families" line is a best effort, not a wall.

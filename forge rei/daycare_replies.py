@@ -368,6 +368,8 @@ def auto_send(client, now=None):
     now = now or time.time()
     if not AUTO or forge_ops.paused() or not daycare_leads.in_hours(now):
         return {"sent": 0, "skipped": "off_or_outside_hours"}
+    if daycare_llm.mode() == "grok":   # Grok's chat is one shared thread: its drafts are always the owner's tap
+        return {"sent": 0, "skipped": "grok_drafts_are_tap_only"}
     st = _load()
     log = [t for t in (st.get("autoLog") or []) if now - t["t"] < 86400]
     today = _et_day(now)
