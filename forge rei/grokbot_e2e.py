@@ -55,6 +55,7 @@ def run(base: str, *, get=urlopen, shadow_file=SHADOW_FILE, bots_file=BOTS_FILE)
             continue
         failed |= not _ok(name, passed)
 
+    mode = ""
     try:
         sys.path.insert(0, str(HERE))
         import daycare_llm
@@ -79,7 +80,10 @@ def run(base: str, *, get=urlopen, shadow_file=SHADOW_FILE, bots_file=BOTS_FILE)
         failed |= not _ok("shadow log", True,
                           f"{len(rows)} rows; {recent} last 24h; latest lengths Grok={grok_len} Claude={claude_len}")
     except Exception as exc:  # noqa: BLE001
-        failed |= not _ok("shadow log", False, type(exc).__name__)
+        if mode == "grok":   # the shadow compare only exists while Claude still answers
+            print("WARN shadow log: not used in grok mode")
+        else:
+            failed |= not _ok("shadow log", False, type(exc).__name__)
 
     try:
         with open(bots_file, encoding="utf-8") as f:

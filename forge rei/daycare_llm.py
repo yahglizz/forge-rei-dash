@@ -115,7 +115,8 @@ try:
         print("GROK_LOGGED_OUT" if re.search(r"sign in|log in|sign up", body, re.I) else "GROK_NO_COMPOSER")
     else:
         js("document.querySelector(" + json.dumps(comp) + ").focus()")
-        js("document.execCommand('insertText', false, " + json.dumps(prompt) + ")")
+        for i in range(0, len(prompt), 2500):   # one huge insert times out in the editor; chunks do not
+            js("document.execCommand('insertText', false, " + json.dumps(prompt[i:i + 2500]) + ")")
         wait(0.8)
         press_key("Enter")
         # reply = everything in the transcript after OUR newest message (grok truncates long user text, so
