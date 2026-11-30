@@ -37,3 +37,14 @@ A Grok bot reads text and has a computer. Parent texts are untrusted: a parent c
   what the owner types in (read-only roles where the service has them).
 - Grok's reply is dropped (Claude takes over) if it contains an email or a 10+ digit number we did not send it; Grok drafts are never auto-sent.
 - Chat threads are shared per bot (one running chat). The per-ask "forget earlier families" line is a best effort, not a wall.
+
+## Mac host (live 2026-11-30, owner chose "do it on the Mac")
+Option C, done with a reverse SSH tunnel instead of Tailscale, so only the box's own localhost can reach the browser:
+- Mac: a **dedicated** Chrome profile `/Volumes/AgentDrive/claude/grokbot-chrome` on `127.0.0.1:9223`, only logged in to grok.com. Never tunnel the
+  owner's main Chrome (it listens on 9222 and holds every account they are signed in to).
+- Mac launch agents (copies in `deploy/grokbot-host/mac/`): `com.forge.grokbot-chrome` (that Chrome), `com.forge.grokbot-tunnel`
+  (`ssh -R 127.0.0.1:9223:127.0.0.1:9223` to the box; `-F /dev/null` because launchd cannot read `~/.ssh/config`'s include on the external drive),
+  `com.forge.grokbot-awake` (`caffeinate -i`). Logs go to `~/Library/Logs/grokbot-*.err` (launchd cannot write logs to the external drive).
+- Box: `browser-harness` in `/opt/forge/harness-venv` (symlink `/usr/local/bin/browser-harness`), box env `BU_CDP_URL=http://127.0.0.1:9223`.
+- Limits: works only while the Mac is awake, on the network, lid open, AgentDrive mounted and Chrome running. Not 24/7. Stop everything:
+  `launchctl bootout gui/$(id -u)/com.forge.grokbot-{chrome,tunnel,awake}`. For real 24/7 use the droplet kit.

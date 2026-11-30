@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.forge.grokbot-tunnel</string>
+<key>ProgramArguments</key><array>
+<string>/usr/bin/ssh</string><string>-F</string><string>/dev/null</string><string>-N</string>
+<string>-i</string><string>/Users/yg4st/.ssh/forge_droplet</string>
+<string>-o</string><string>IdentitiesOnly=yes</string><string>-o</string><string>BatchMode=yes</string>
+<string>-o</string><string>ExitOnForwardFailure=yes</string>
+<string>-o</string><string>ServerAliveInterval=30</string><string>-o</string><string>ServerAliveCountMax=3</string>
+<string>-R</string><string>127.0.0.1:9223:127.0.0.1:9223</string>
+<string>root@24.199.81.124</string></array>
+<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>20</integer>
+<key>StandardErrorPath</key><string>/Users/yg4st/Library/Logs/grokbot-tunnel.err</string>
+</dict></plist>
