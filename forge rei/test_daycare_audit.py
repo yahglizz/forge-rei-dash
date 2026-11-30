@@ -144,6 +144,39 @@ class AuditTests(unittest.TestCase):
             import slack_briefs
             self.assertEqual(slack_briefs.audit_block(NOW), "")
 
+    def test_audit_served_through_real_do_get(self):
+        # Regression: do_GET sends every /api/daycare/ path to _handle_daycare_get, whose allowlist once
+        # lacked /api/daycare/audit (404 on the box). Real Handler over real loopback HTTP.
+        import http.client
+        import threading
+        from http.server import ThreadingHTTPServer
+        os.environ.setdefault("FORGE_MARCUS", "0")
+        import connector
+        real = daycare_audit.build
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), connector.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with mock.patch.object(daycare_audit, "build", lambda now=None: real(NOW)), \
+                    mock.patch.object(connector.Handler, "_daycare_resolve_session", lambda self, sid: (None, None)):
+                def get(path):
+                    c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=15)
+                    c.request("GET", path, headers={"X-Forwarded-Proto": "https"})   # loopback + https = secure
+                    r = c.getresponse()
+                    out = (r.status, r.getheader("Cache-Control"), json.loads(r.read()))
+                    c.close()
+                    return out
+                st, cc, body = get("/api/daycare/audit")
+                self.assertEqual(st, 200, body)
+                self.assertTrue(body["ok"] and body["enabled"])
+                self.assertIn("score", body["review"])
+                self.assertIn("replies", body["audit"])
+                self.assertEqual(cc, "no-store")
+                with mock.patch.dict(os.environ, {"FORGE_DAYCARE_AUDIT": "0"}):
+                    self.assertEqual(get("/api/daycare/audit")[::2], (200, {"ok": True, "enabled": False}))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_slack_block_is_code_only(self):
         import slack_briefs
         with mock.patch.object(daycare_llm, "_grok_ask", side_effect=AssertionError("Grok called")), \

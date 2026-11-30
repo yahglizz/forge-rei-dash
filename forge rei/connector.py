@@ -5479,6 +5479,9 @@ class Handler(BaseHTTPRequestHandler):
             "/api/daycare/pipeline": lambda session: daycare_pipeline.view(
                 DAYCARE_GHL.configured, board=q.get("board", [""])[0]),   # ?board=amt
             "/api/daycare/replies": lambda session: daycare_replies.view(),
+            # Orion's daycare audit (daycare_audit.py): do_GET sends every /api/daycare/ path here, so the
+            # ROUTES entry above never serves it over HTTP; it only keeps the route in dash_live's catalog.
+            "/api/daycare/audit": lambda session: daycare_audit.api(q),
             # --- /WP-E ---
             # Messages tab: live daycare GHL threads (GET only on the request path).
             "/api/daycare/ghl/conversations": lambda session: daycare_replies.inbox(
