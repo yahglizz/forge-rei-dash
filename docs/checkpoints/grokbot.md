@@ -60,3 +60,23 @@ After deploy, confirm `/opt/forge/.deployed_sha`, `forge-reios` and `/api/health
 - Never read or print secrets (`~/.agent-keys`, `.env`, `/etc/default/forge-reios` values, `auth.json`). Only the owner types passwords and 2FA.
 - Mac disk is full: work under `/Volumes/AgentDrive/claude/`.
 - Style: caveman + ADHD for chat with the owner; normal prose for code, commits and docs. Codex: use the `ponytail` skill (full) and read `docs/codex/grokbot-host/BUILD.md` ("Pre-cleared" block) so the global build gate doesn't stop you.
+
+## 2026-11-30 — confidence gate, lane propose, daily audit
+
+Status: built + tested locally (all checkpoint tests + new tests pass), NOT deployed, NOT live-verified.
+
+- **Confidence gate.** `FORGE_GROK_MIN_CONF` (default 90). Bot confidence >= 90 runs through the normal tiers. Anything under 90, or missing/malformed, becomes an owner-tap "ask" card carrying the bot's question. Reads are exempt.
+- **Gate log.** `marcus_state/grok_conf_log.jsonl`. Schema: `t, do, conf, source, ran, asked, reason`. No family text.
+- **Lane bots propose only.** Lane bots (parents, payments, revive, brief, ads) may only read and `propose`, which yields an owner-tap card only. Wired via `lane_strip` in `forge rei/daycare_replies.py`. No write from a lane.
+- **Daily audit.** `forge rei/daycare_audit.py` (code only). `GET /api/daycare/audit`. Toggle `FORGE_DAYCARE_AUDIT` (default 1). Short block in the 8 AM `#forge-daycare` brief via `slack_briefs.audit_block`.
+- **Orion review.** `review_daycare` in `forge rei/mission_control_agent.py`. No Claude calls. Optional Grok polish via `?polish=1`. Recommends only.
+- **Fix tiers.** Each audit flag carries `fix_tier`: `haiku|sonnet|opus|owner`.
+- **Test limit.** Pack-size test limit raised 12000 to 13500.
+
+Known gaps:
+- No dedupe of repeat propose cards on re-draft.
+- Brief lane wiring has no direct test.
+- Grok counters reset on service restart.
+- "Stuck" uses GHL last-updated as a stand-in.
+
+Open owner call: gate is `>= 90`, so exactly 90 runs. `FORGE_GROK_MIN_CONF` has no floor.

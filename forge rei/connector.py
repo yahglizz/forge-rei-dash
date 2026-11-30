@@ -3267,6 +3267,12 @@ ROUTES["/api/grokbot/status"] = lambda q: grokbot_status.status(DAYCARE_GHL)
 NO_CACHE.add("/api/grokbot/status")
 # --- /Grokbot ---
 
+# --- Daycare audit --- GET /api/daycare/audit[?polish=1]: code audit + Orion review (daycare_audit.py).
+import daycare_audit  # noqa: E402
+ROUTES["/api/daycare/audit"] = daycare_audit.api
+NO_CACHE.add("/api/daycare/audit")
+# --- /Daycare audit ---
+
 
 # --- WP-C ---
 # Owner Actions (spec §15): ONE read-only list of what needs the owner right now across

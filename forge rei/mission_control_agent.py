@@ -69,6 +69,44 @@ def _north_star_block():
         return ""
 
 
+def review_daycare(audit, polish=False):
+    """Orion's daily daycare review from daycare_audit.build(): score, verdict, up to 3 fixes and what
+    needs the owner. The score, fixes and tiers are code (each fix keeps its flag's fix_tier, so the work
+    goes to the cheapest safe worker). polish=True asks the Grok OWNER bot to reword the verdict only, and
+    only while daycare runs on Grok; any failure keeps the code verdict. Never calls Claude/Anthropic.
+    Orion only recommends: no tags, sends, pipeline moves or spawned work happen here."""
+    flags = list((audit or {}).get("flags") or [])
+    score = max(0, 100 - sum(int(f.get("sev") or 0) // 4 for f in flags))
+    verdict = [f"Daycare bots score {score}/100 on {len(flags)} finding(s)."]
+    verdict += [f.get("text", "") for f in flags[:3]] or ["No problems found in the stores read today."]
+    review = {
+        "score": score, "verdict": verdict[:5], "source": "code", "note": "",
+        "fixes": [{"what": f.get("text", ""), "fix_tier": f.get("fix_tier"), "why": f.get("id", "")}
+                  for f in flags[:3]],
+        "needs_owner": [f.get("text", "") for f in flags if f.get("owner_tap")],
+        "at": int(time.time() * 1000),
+    }
+    if not polish:
+        return review
+    try:
+        import daycare_llm
+        if daycare_llm.mode() != "grok" or (daycare_llm.last().get("owner") or {}).get("ok") is False:
+            review["note"] = "Grok not up; code verdict."
+            return review
+        facts = json.dumps({"score": score, "flags": [{k: f.get(k) for k in ("text", "fix_tier", "owner_tap")}
+                                                       for f in flags[:6]]})
+        text = daycare_llm._grok_ask(
+            "You are Orion, chief of staff. Rewrite this daycare audit as at most 5 short plain lines for "
+            "the owner. Use only these facts; add no numbers, names or actions.", facts, bot="owner")
+        lines = [ln.strip()[:200] for ln in (text or "").splitlines() if ln.strip()][:5]
+        if not lines:
+            raise RuntimeError("empty")
+        review.update(verdict=lines, source="grok")
+    except Exception as e:  # noqa: BLE001 - polish is optional; the code verdict stands
+        review["note"] = f"Grok polish failed ({type(e).__name__}); code verdict."
+    return review
+
+
 class OrionEngine:
     """The cross-business Chief of Staff. Synthesizes the daily 'attack today' brief."""
 

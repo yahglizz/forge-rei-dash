@@ -14,8 +14,15 @@ parse() pulls them out of the reply; run() executes them through the EXISTING ch
   draft_reply   api_post /api/daycare/ghl/reply                     NOT an AUTO path -> always a ✅ card, never sent
 
 Receipts are written by CODE (caveman.receipt); the model never narrates what was done.
-PROMPT-INJECTION RULE: run() refuses everything unless source == "owner_chat". The parent-reply
-drafting path only ever calls parse() to strip blocks; it never calls run().
+  propose       a ✅ card showing the proposal (tap = a hub task for Solomon)  never executes; the only lane write
+
+CONFIDENCE GATE (owner rule: act only when >90% sure): in owner_chat every write needs "confidence" >=
+FORGE_GROK_MIN_CONF (default 90). Missing, non-number or lower -> nothing runs; a ✅ card asks the owner
+(the bot's "question"). Reads and read_status are exempt. Passing the gate only reaches the SAME tiers.
+Every decision is one row in marcus_state/grok_conf_log.jsonl (conf_rows() reads it).
+PROMPT-INJECTION RULE: only source == "owner_chat" can run a write. Any other source is a lane bot that
+reads parent text: reads + propose cards only, always tainted. The parent-reply drafting path only
+calls parse() to strip blocks; it never calls run().
 
 owner_chat() is the one chat seam (dashboard via agents_hub._director_chat, Slack via
 slack_inbound._turn). mode claude: old path, untouched. shadow: old path answers, Grok is only
@@ -25,17 +32,27 @@ from __future__ import annotations
 
 import os
 import json
+import math
 import re
 import threading
+import time
 from pathlib import Path
 
 import caveman
 import daycare_llm
 
 WRITES = ("draft_reply", "tag_add", "run_workflow", "post_slack", "bus_note", "read_status")
+# propose: the ONE thing a lane bot (it reads parent text) may do besides reads. It only ever queues a
+# ✅ owner card showing the proposal; it never executes. Lanes = every source except owner_chat.
+LANE = ("propose",)
 # Live reads go through the dashboard chat's own read tools (dash_live.run_tool: scope, DENY list, taint).
 READS = ("api_get", "find_people", "route_help")
-NAMES = WRITES + READS
+NAMES = WRITES + READS + LANE
+GATE_EXEMPT = ("read_status",) + READS     # read-only: no confidence needed
+PROPOSE_KINDS = ("reply", "tag", "note", "other")
+PROPOSE_CAP = 400
+CONF_LOG = Path(__file__).resolve().parent / "marcus_state" / "grok_conf_log.jsonl"
+_LOG_LOCK = threading.Lock()
 MAX_ACTIONS = 3
 MAX_ROUNDS = 3                      # ask, read, ask again, read, final answer
 READ_CAP = 9000                     # chars of one read result handed back to the bot (after _squeeze)
@@ -92,6 +109,54 @@ def parse(text):
     return clean, acts[:MAX_ACTIONS]
 
 
+def min_conf():
+    try:
+        return float(os.environ.get("FORGE_GROK_MIN_CONF") or 90)
+    except ValueError:
+        return 90.0
+
+
+def _conf(a):
+    """The block's confidence as a float in 0..100, or None. Only a real JSON number counts:
+    strings, bools, NaN/inf and out-of-range values are None (fail closed -> ask the owner)."""
+    c = a.get("confidence")
+    if isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(c) or not 0 <= c <= 100:
+        return None
+    return float(c)
+
+
+def _log(do, conf, source, ran, asked, reason):
+    """One audit row per decision. Action name, number and code-set strings only: no family text."""
+    row = {"t": time.time(), "do": _s(do, 40), "conf": conf, "source": _s(source, 40),
+           "ran": bool(ran), "asked": bool(asked), "reason": reason}
+    try:
+        import forge_atomic
+        path = forge_atomic.guard_state_path(CONF_LOG)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _LOG_LOCK, open(path, "a") as f:
+            f.write(json.dumps(row) + "\n")
+    except Exception:  # noqa: BLE001 - the log is an audit mirror, never a gate
+        pass
+
+
+def conf_rows(since=0):
+    """Audit rows with t > since (for daycare_audit). Bad lines are skipped."""
+    import forge_atomic
+    out = []
+    try:
+        with open(forge_atomic.guard_state_path(CONF_LOG)) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and isinstance(r.get("t"), (int, float)) and r["t"] > since:
+                    out.append(r)
+    except OSError:
+        pass
+    return out
+
+
 _LAST_ACTION = {}
 
 
@@ -118,13 +183,47 @@ def _s(v, n):
     return " ".join(str(v or "").split())[:n]
 
 
-def _dispatch(name, inp):
-    """One write through the dashboard chat dispatcher (tiers, caps, taint, scope, action_log)."""
+def _dispatch(name, inp, force_tap=False):
+    """One write through the dashboard chat dispatcher (tiers, caps, taint, scope, action_log).
+    force_tap: mark the collector tainted for this one call so dash_live queues a ✅ card (its own
+    outside-text rule). It can only make a write MORE gated, never less."""
     import dash_live
-    return dash_live.run_tool(name, inp, "solomon") or {}
+    c = getattr(dash_live._TL, "c", None)
+    if not force_tap:
+        return dash_live.run_tool(name, inp, "solomon") or {}
+    if c is None:
+        return {"error": "no chat collector to hold a card"}
+    was = c.get("tainted")
+    c["tainted"] = True
+    try:
+        return dash_live.run_tool(name, inp, "solomon") or {}
+    finally:
+        if not was:
+            c.pop("tainted", None)
 
 
-def _write_receipt(res, did):
+def _card_text(v, n=PROPOSE_CAP):
+    """Card text is cleaned like draft_reply text: opt-out lines stripped, one line, capped."""
+    return _s(daycare_llm.strip_stop(str(v or "")), n)
+
+
+def _ask_card(text):
+    """A ✅ card whose tap only files a hub task for Solomon carrying `text`. Nothing else runs."""
+    return _dispatch("api_post", {"path": "/api/hub/task",
+                                  "body": {"agentId": "solomon", "title": text[:200], "note": text},
+                                  "summary": text[:200]}, force_tap=True)
+
+
+def _asked_receipt(res, what):
+    if res.get("queued"):
+        return caveman.receipt(done=None, needs=f"1 tap in the dashboard chat ({what}, nothing ran)")
+    return caveman.receipt(failed=f"{what}, and no card was made: {_s(res.get('error') or 'no result', 100)}",
+                           fix="ask again in the dashboard")
+
+
+def _write_receipt(res, did, asked=None):
+    if asked:
+        return _asked_receipt(res, asked)
     if res.get("queued"):
         return caveman.receipt(done=None, needs=f"1 tap in the dashboard chat to {did}")
     if res.get("done") and res.get("ok", True):
@@ -133,8 +232,12 @@ def _write_receipt(res, did):
                            fix="do it from the dashboard")
 
 
-def _one(a, tainted):
+def _one(a, tainted, ask=None):
+    """ask = the owner question when confidence is too low: dispatch writes become a ✅ card of the SAME
+    write (tap = do it), with the question in front; nothing runs now."""
     do, args = a["do"], a.get("args") or {}
+    pre = (ask + " | ") if ask else ""
+    why = f"Grok was not sure, so it asked instead of running {do}" if ask else None
     if a.get("refused"):
         return caveman.receipt(failed=f"{do} is {a['refused']}", fix="use one of " + ", ".join(NAMES))
     if do == "read_status":
@@ -168,14 +271,15 @@ def _one(a, tainted):
             return caveman.receipt(failed="tag_add needs contact and tag", fix="name the family and tag")
         return _write_receipt(_dispatch("api_post", {"path": "/api/daycare/ghl/tag",
                                                      "body": {"contact_id": cid, "add": [tag]},
-                                                     "summary": f"Tag {cid} + {tag}"}), f"tag {tag}")
+                                                     "summary": pre + f"Tag {cid} + {tag}"}, bool(ask)),
+                              f"tag {tag}", why)
     if do == "run_workflow":
         name = _s(args.get("name"), 40).lower()
         if name not in WORKFLOWS:
             return caveman.receipt(failed=f"workflow {name or '?'} is not on the list",
                                    fix="allowed: " + ", ".join(WORKFLOWS))
         return _write_receipt(_dispatch("api_post", {"path": WORKFLOWS[name], "body": {},
-                                                     "summary": f"Run {name}"}), f"run {name}")
+                                                     "summary": pre + f"Run {name}"}, bool(ask)), f"run {name}", why)
     if do == "draft_reply":
         cid, text = _s(args.get("contact") or args.get("contact_id"), 64), daycare_llm.strip_stop(
             str(args.get("text") or "").strip())[:700]
@@ -184,8 +288,9 @@ def _one(a, tainted):
         # /api/daycare/ghl/reply is not an AUTO path: dash_live always queues it as a card.
         return _write_receipt(_dispatch("api_post", {"path": "/api/daycare/ghl/reply",
                                                      "body": {"contact_id": cid, "text": text},
-                                                     "summary": "Text this family: " + _s(text, 120)}),
-                              "send that text")
+                                                     "summary": pre + "Text this family: " + _s(text, 120)},
+                                        bool(ask)),
+                              "send that text", why)
     return caveman.receipt(failed=f"{do} is not an allowed action")
 
 
@@ -197,17 +302,83 @@ def interactive():
     return bool(c) and not c.get("ro")
 
 
+def _gate(a, source, tainted):
+    """Owner chat: one action through the confidence gate, then the normal tiers. -> receipt."""
+    do = a["do"]
+    if do == "propose":                     # a card whatever the confidence
+        return _lane(a, source)
+    if a.get("refused") or do in GATE_EXEMPT:
+        out = _one(a, tainted)
+        _log(do, _conf(a), source, not a.get("refused"), False, "refused" if a.get("refused") else "exempt_read")
+        return out
+    conf = _conf(a)
+    if conf is not None and conf >= min_conf():
+        out = _one(a, tainted)
+        _log(do, conf, source, out.startswith("Done:"), "Needs you: 1 tap" in out, "confident")
+        return out
+    reason = "no_conf" if conf is None else "low_conf"
+    q = _card_text(a.get("question"), 200) or f"Grok wants to {do} {_s(a.get('why'), 120)}".rstrip() + " - not sure enough"
+    q = "Grok is not sure (" + ("no confidence given" if conf is None else f"{conf:g}%") + "): " + q
+    if do in ("tag_add", "run_workflow", "draft_reply"):
+        out = _one(a, tainted, ask=q)
+    else:                                   # bus_note / post_slack / propose: a question card only
+        out = _asked_receipt(_ask_card(q), f"Grok was not sure, so it asked instead of running {do}")
+    _log(do, conf, source, False, "Needs you: 1 tap" in out, reason)
+    return out
+
+
+def _lane(a, source):
+    """A lane bot (reads parent text): reads run through dash_live's own scope/DENY/taint; `propose`
+    only queues a ✅ card with the exact proposal; everything else is refused. Never a write."""
+    do, args = a["do"], a.get("args") or {}
+    if do in READS:
+        _log(do, _conf(a), source, True, False, "lane_read")
+        return _read(a)                     # data for the lane's next prompt, already capped
+    if do != "propose" or a.get("refused"):
+        _log(do, _conf(a), source, False, False, "lane_refused")
+        return caveman.receipt(failed=f"{_s(do, 40)} cannot run from a lane bot",
+                               fix="propose it for the owner's tap instead")
+    kind = _s(args.get("kind"), 10).lower()
+    kind = kind if kind in PROPOSE_KINDS else "other"
+    text = _card_text(args.get("text"))
+    if not text:
+        _log(do, _conf(a), source, False, False, "lane_empty")
+        return caveman.receipt(failed="propose had no text", fix="say what to propose")
+    cid = _s(args.get("contact_id") or args.get("contact"), 64)
+    card = f"{_s(source, 20)} bot proposes ({kind}" + (f", contact {cid}" if cid else "") + f"): {text}"
+    out = _asked_receipt(_ask_card(card), f"{_s(source, 20)} proposal waits for you")
+    _log(do, _conf(a), source, False, "Needs you: 1 tap" in out, "lane_propose")
+    return out
+
+
 def run(actions, *, source, tainted=False):
-    """Execute parsed actions -> receipt strings. Only source == "owner_chat" runs anything."""
+    """Execute parsed actions -> receipt strings.
+    owner_chat: every write passes the confidence gate (missing / < MIN_CONF = an ask card, never run),
+    then the normal dash_live tiers. Any other source is a lane bot: reads + `propose` cards only,
+    always tainted, so nothing it says can become an executed write."""
     if not actions:
         return []
-    if source != "owner_chat":
-        return [caveman.receipt(failed="actions only run from the owner's own chat",
-                                fix="nothing to do, this was ignored")]
     import dash_live
     c = getattr(dash_live._TL, "c", None)
     if c is not None and c.get("ro"):
         return [caveman.receipt(failed="a teammate consult cannot run actions", fix="ask in the owner's chat")]
+    if source != "owner_chat":
+        own = c is None
+        if own:
+            dash_live.begin(tainted=True)
+        else:
+            c["tainted"] = True
+        try:
+            out = []
+            for a in actions[:MAX_ACTIONS]:
+                try:
+                    out.append(_lane(a, source))
+                except Exception as e:  # noqa: BLE001
+                    out.append(caveman.receipt(failed=f"{a.get('do')}: {type(e).__name__}"))
+            return out
+        finally:
+            if own:
+                dash_live.take()
     own = c is None                                      # Slack: no request collector yet
     if own:
         dash_live.begin(tainted=tainted)
@@ -217,7 +388,7 @@ def run(actions, *, source, tainted=False):
         out = []
         for a in actions[:MAX_ACTIONS]:
             try:
-                out.append(_one(a, tainted))
+                out.append(_gate(a, source, tainted))
             except Exception as e:  # noqa: BLE001 - one action never kills the reply
                 out.append(caveman.receipt(failed=f"{a.get('do')}: {type(e).__name__}"))
         _record(actions[:MAX_ACTIONS], out, tainted)

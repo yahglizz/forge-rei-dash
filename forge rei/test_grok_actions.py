@@ -51,9 +51,9 @@ def test_run_tiers():
         seen.append((name, inp["path"], agent))
         return {"queued": True} if inp["path"] == "/api/daycare/ghl/reply" else {"done": True, "ok": True}
     with mock.patch.object(dash_live, "run_tool", fake):
-        out = ga.run([{"do": "draft_reply", "args": {"contact": "c1", "text": "Hi! Reply STOP to opt out."}},
-                      {"do": "tag_add", "args": {"contact": "c1", "tag": "loc-2318"}},
-                      {"do": "run_workflow", "args": {"name": "n8n-delete-everything"}}], source="owner_chat")
+        out = ga.run([{"do": "draft_reply", "args": {"contact": "c1", "text": "Hi! Reply STOP to opt out."}, "confidence": 95},
+                      {"do": "tag_add", "args": {"contact": "c1", "tag": "loc-2318"}, "confidence": 95},
+                      {"do": "run_workflow", "args": {"name": "n8n-delete-everything"}, "confidence": 95}], source="owner_chat")
     assert seen == [("api_post", "/api/daycare/ghl/reply", "solomon"),
                     ("api_post", "/api/daycare/ghl/tag", "solomon")], seen
     assert out[0].startswith("Needs you: 1 tap") and "Done" not in out[0], out
@@ -63,7 +63,8 @@ def test_run_tiers():
     assert dash_live._TL.c is None                                   # Slack collector closed
     # tainted turn: internal posts are refused, never run
     with mock.patch("agent_bus.send") as bus, mock.patch("telegram_io.send_biz") as sl:
-        out = ga.run([{"do": "bus_note", "args": {"text": "x"}}, {"do": "post_slack", "args": {"text": "y"}}],
+        out = ga.run([{"do": "bus_note", "args": {"text": "x"}, "confidence": 95},
+                      {"do": "post_slack", "args": {"text": "y"}, "confidence": 95}],
                      source="owner_chat", tainted=True)
     assert not bus.called and not sl.called and all(o.startswith("Not done") for o in out), out
     # a teammate consult (read-only collector) runs nothing
@@ -180,7 +181,7 @@ def test_read_loop():
             mock.patch("grok_context.context_block", return_value=""), \
             mock.patch.object(daycare_llm, "_grok_ask", mock.Mock(side_effect=[
                 blk({"do": "api_get", "args": {"path": "/api/health"}}),
-                "ok " + blk({"do": "post_slack", "args": {"text": "hi"}})])) as ask, \
+                "ok " + blk({"do": "post_slack", "args": {"text": "hi"}, "confidence": 95})])) as ask, \
             mock.patch.object(dash_live, "run_tool", lambda *a: {"ok": 1}), \
             mock.patch("telegram_io.send_biz", lambda *a: posted.append(a) or {}):
         o = ga.owner_chat(sysf, "x", old)

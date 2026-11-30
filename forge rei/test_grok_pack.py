@@ -58,6 +58,13 @@ def test_pack():
     )
     for lane in LANES:
         assert strict in pack[f"ATOB-BOT-{lane}.md"], lane
+    for phrase in ('"confidence"', '"question"', "Act only at 90 or more", "not a feeling"):
+        assert phrase in core, phrase
+    assert "confidence" in owner, "owner file must mention confidence"
+    for lane in LANES:
+        t = pack[f"ATOB-BOT-{lane}.md"]
+        for phrase in ('"do":"propose"', '"confidence":N', '"question"', "owner tap card", "never orders"):
+            assert phrase in t, (lane, phrase)
     for lane in (*LANES, "owner"):
         assert pack[f"ATOB-BOT-{lane}.md"].count("You follow ATOB-BOT.md") == 1, lane
 

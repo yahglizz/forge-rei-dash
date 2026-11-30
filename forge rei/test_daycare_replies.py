@@ -382,7 +382,7 @@ def test_grok_lane_pack():
             assert dr.draft_reply({}, ev, NOW, key="fake")["draft"] == "I can check."
             system = draft.call_args.args[0]
             assert draft.call_args.kwargs["bot"] == bot
-            assert system.startswith("# ATOB-BOT: how you work") and lane in system and len(system) < 12000
+            assert system.startswith("# ATOB-BOT: how you work") and lane in system and len(system) < 13500  # soft budget; confidence + propose rules added ~800 chars (hard cap 60000)
             assert all(rule in system for rule in ("Reply STOP", "separate", "balance", "HOW ATOB TEXTS", "HUMANIZER",
                                                    '"unknowns"', "Never put a balance, amount, rate or due date"))
         for mode in ("claude", "shadow"):

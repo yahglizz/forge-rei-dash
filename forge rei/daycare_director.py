@@ -890,7 +890,8 @@ class SolomonEngine:
             + "\n\nProduce the growth brief now."
         )
         try:
-            raw = _strip_fences(daycare_llm.draft(system, user, max_tokens=BRIEF_MAX_TOKENS, effort="medium", model=review_agent.SMART_MODEL, bot="brief", key=key))
+            import daycare_replies
+            raw = _strip_fences(daycare_replies.lane_strip(daycare_llm.draft(system, user, max_tokens=BRIEF_MAX_TOKENS, effort="medium", model=review_agent.SMART_MODEL, bot="brief", key=key), "brief"))
             parsed = json.loads(raw)
         except Exception as e:  # noqa: BLE001
             self.last_error = f"brief: {e}"

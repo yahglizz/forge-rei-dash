@@ -77,6 +77,10 @@ def _tick_briefs(now=None) -> int:
             if built is None:                  # a board was never read: try again on the next read
                 return 0
             posts, snap = built
+            main = slack_io.chat_for("daycare")
+            if slot[0].endswith("-am") and main:   # Orion's daycare audit rides the morning overview only
+                blk = audit_block(now)
+                posts = [(ch, t + "\n\n" + blk if ch == main and blk else t) for ch, t in posts]
             sent, failed = 0, False
             for channel, text in posts:
                 if slack_io.send(text, channel=channel):
@@ -93,6 +97,28 @@ def _tick_briefs(now=None) -> int:
     except Exception as e:  # noqa: BLE001 — a brief never blocks the pipeline lane
         print(f"[slack_briefs] tick failed: {type(e).__name__}", flush=True)
         return 0
+
+
+def audit_block(now=None):
+    """Short audit + Orion review for the 8 AM #forge-daycare post. Code only (polish off): zero Claude and
+    zero Grok calls. Saved to marcus_state/daycare_audit.json. "" when FORGE_DAYCARE_AUDIT=0 or on any error."""
+    try:
+        import daycare_audit
+        import mission_control_agent
+        if not daycare_audit.enabled():
+            return ""
+        audit = daycare_audit.build(now)
+        review = mission_control_agent.review_daycare(audit)
+        daycare_audit.save(audit, review)
+        lines = [f"<b>🧭 Orion daycare audit</b> · {review['score']}/100"] + [_esc(v) for v in review["verdict"][1:]]
+        lines += [f"• [{_esc(x['fix_tier'])}] fix: {_esc(x['what'])}" for x in review["fixes"]
+                  if x["fix_tier"] != "owner"]
+        if review["needs_owner"]:
+            lines.append(f"👉 Needs you: {len(review['needs_owner'])} item(s) above.")
+        return "\n".join(lines)
+    except Exception as e:  # noqa: BLE001 - the audit never blocks the brief
+        print(f"[slack_briefs] audit block failed: {type(e).__name__}", flush=True)
+        return ""
 
 
 # ── nightly ledger digest (9 PM Eastern, once a night, zero Claude calls) ─────

@@ -421,6 +421,21 @@ def _parse(raw):
     return json.loads(s[a:b + 1])
 
 
+def lane_strip(raw, bot):
+    """grok_actions.parse(raw)[0] for a lane bot's reply (parent text is in its prompt), plus: each `propose`
+    block queues an owner ✅ card (grok_actions.run, source "lane:<bot>"). Only propose is passed on, so no
+    read, tag, send or pay link can run from here. A card failure never changes the returned text."""
+    import grok_actions
+    clean, acts = grok_actions.parse(raw)
+    props = [a for a in acts if a.get("do") == "propose"]
+    if props:
+        try:
+            grok_actions.run(props, source="lane:" + str(bot))
+        except Exception as e:  # noqa: BLE001 - a lost card never blocks the draft
+            print(f"[daycare_replies] lane propose card failed ({type(e).__name__})")
+    return clean
+
+
 # ── the drafter (one Claude call) ─────────────────────────────────────────────
 def _system(bot="parents"):
     import agent_creed
@@ -569,7 +584,7 @@ def draft_reply(contact, ev, now, key=None):
     bot = _bot_for(ev)
     raw = daycare_llm.draft(_system(bot), _prompt(contact, ev, now), max_tokens=700, model=MODEL, key=key, bot=bot)
     import grok_actions
-    raw = grok_actions.parse(raw)[0]     # parent text is in this prompt: action blocks are stripped, never run
+    raw = lane_strip(raw, bot)           # parent text is in this prompt: action blocks are stripped; propose = owner card only
     out = _parse(raw)
     action = out.get("action") if out.get("action") in ("draft", "escalate", "no_reply") else "escalate"
     text = daycare_llm.strip_stop(grok_actions.parse(str(out.get("draft") or ""))[0].strip())

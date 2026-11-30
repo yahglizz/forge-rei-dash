@@ -309,8 +309,9 @@ def ideas(account=None, extra="", feed=None):
     user = ("Draft 3 fresh, COMPLETE enrollment ad concepts for A Touch of Blessings — each "
             "buildable as-is. Output ONLY the JSON object.\n\n" + ctx)
     try:
-        raw = daycare_llm.draft(_nova_system(), user, max_tokens=4000,
-                                model=review_agent.SMART_MODEL, effort="low", bot="ads", key=key)
+        import daycare_replies
+        raw = daycare_replies.lane_strip(daycare_llm.draft(_nova_system(), user, max_tokens=4000,
+                                         model=review_agent.SMART_MODEL, effort="low", bot="ads", key=key), "ads")
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": f"Nova couldn't reach her brain: {e}"}
 
