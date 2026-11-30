@@ -273,6 +273,24 @@ def _seat_row(r, ages=None):
             "agesMonths": sorted(ages) if ages else None}
 
 
+def _clip(text, n):
+    """Cut text to n chars with a visible marker (Grok brief prompt budget)."""
+    text = text or ""
+    return text if len(text) <= n else text[:n] + f"\n[trimmed {len(text) - n} chars]"
+
+
+def _shrink(v, rows, chars):
+    """Cap every list to `rows` items and every string to `chars`, marking each cut."""
+    if isinstance(v, dict):
+        return {k: _shrink(x, rows, chars) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        out = [_shrink(x, rows, chars) for x in list(v)[:rows]]
+        return out + ([f"[trimmed {len(v) - rows} rows]"] if len(v) > rows else [])
+    if isinstance(v, str) and len(v) > chars:
+        return v[:chars] + "…[trimmed]"
+    return v
+
+
 def _peer_coaching():
     """Lessons other FORGE agents (Eco, Dyson…) shared with Solomon — in the PROMPT, not just learn().
     Before this a tip only mattered after a successful playbook rewrite (self-improve is off)."""
@@ -785,7 +803,7 @@ class SolomonEngine:
 
         skills = self._load_skills()      # constitution — never truncated
         playbook = self._playbook_only()  # learned rubric — own budget
-        system = (
+        rules = (
             "You are Solomon, the director of A Touch of Blessings Learning Academy with "
             "50 years filling and running childcare centers. Growth is still job one — more "
             "families touring, starting, and staying — and since 2026-10-18 you keep the "
@@ -844,7 +862,9 @@ class SolomonEngine:
             "≤ 15 words; each why ≤ 50 words (the number, its source, the move) — family "
             "names never count against the cap, never cut who to call; at most 6 "
             "delegations, at most 3 to the Owner, each naming a person and today or this "
-            "week. Times in hours/days, never seconds. Empty arrays beat invented findings."
+            "week. Times in hours/days, never seconds. Empty arrays beat invented findings.")
+        system = (
+            rules
             + _north_star_block()
             + (ctx or "")
             + _creed_block()
@@ -889,6 +909,10 @@ class SolomonEngine:
                if campaign_err else "")
             + "\n\nProduce the growth brief now."
         )
+        trim = None
+        if daycare_llm.mode() == "grok":
+            # Grok's browser prompt is capped (~60K chars); the full system alone is ~87K.
+            system, user, trim = self._grok_brief_prompt(rules, live, user.split("\n\n(", 1)[1:])
         try:
             import daycare_replies
             raw = _strip_fences(daycare_replies.lane_strip(daycare_llm.draft(system, user, max_tokens=BRIEF_MAX_TOKENS, effort="medium", model=review_agent.SMART_MODEL, bot="brief", key=key), "brief"))
@@ -919,6 +943,8 @@ class SolomonEngine:
             "generatedAt": int(time.time() * 1000),
             "contextLoaded": bool(ctx),
         }
+        if trim:
+            brief["promptTrim"] = trim
         with self.lock:
             self.last_brief = brief
             self.last_brief_at = brief["generatedAt"]
@@ -934,6 +960,51 @@ class SolomonEngine:
         brief["brainCommitted"] = committed
         self._broadcast_brief(brief)
         return {"ok": True, "brief": brief, "gatherError": gather_err, "brainCommitted": committed}
+
+    # Grok-only compact brief prompt. The ads bot owns ads, so the ad-agent spec,
+    # the owner's ad method and the ad-ops/systems/orchestrator/slack skills stay out.
+    GROK_BRIEF_SKILLS = ("solomon-decision-loop.md", "solomon-director-craft.md",
+                         "solomon-roster-craft.md", "solomon-enrollment-pipelines.md")
+    GROK_SYSTEM_SKILL_CAP = 1500      # per skill
+    GROK_USER_CAP = 12000             # live-data JSON budget
+    GROK_SOFT_LIMIT = 52000           # whole prompt; daycare_llm hard-fails at 60000
+
+    def _grok_brief_prompt(self, rules, live, tail_parts):
+        """(system, user, trim) for the Grok brief: compact system + capped live data.
+        Never raises on size: data is cut (with in-text markers) until it fits."""
+        import brain_io
+        import daycare_context
+        skills = []
+        for name in self.GROK_BRIEF_SKILLS:
+            for p in (brain_io.VAULT / "Skills" / name, SOLOMON_DIR / "skills" / name):
+                if p.is_file():
+                    skills.append(_clip(p.read_text(errors="ignore"), self.GROK_SYSTEM_SKILL_CAP))
+                    break
+        system = (rules
+                  + _clip(_north_star_block(), 4000)
+                  + daycare_context.context_block(6000)
+                  + _creed_block()
+                  + ("\n\n=== YOUR TOP SKILLS (excerpts; they OUTRANK the playbook) ===\n"
+                     + "\n\n---\n\n".join(skills) if skills else "")
+                  + ("\n\n=== YOUR PLAYBOOK (excerpt) ===\n" + _clip(self._playbook_only(), 1500))
+                  + _clip(_peer_coaching() + self._recent_brain_context(), 1200))
+        tail = "".join("\n\n(" + t for t in tail_parts) or "\n\nProduce the growth brief now."
+        head = "TODAY'S LIVE CENTER DATA (compacted; '[trimmed …]' marks cut data — treat it as Unknown, never zero):\n"
+        budget = min(self.GROK_USER_CAP, self.GROK_SOFT_LIMIT - len(system) - len(head) - len(tail))
+        data, level = None, None
+        for level, (rows, chars) in enumerate(((10, 300), (5, 160), (3, 80), (2, 40))):
+            data = json.dumps(_shrink(live, rows, chars), separators=(",", ":"), default=str)
+            if len(data) <= budget:
+                break
+        full = len(json.dumps(live, separators=(",", ":"), default=str))
+        if len(data) > budget:  # ponytail: hard cut as last resort; may split a JSON token
+            data = data[:max(budget - 40, 0)] + f"…[trimmed {len(data) - budget + 40} chars]"
+        trim = ({"systemChars": len(system), "dataChars": len(data), "dataFullChars": full,
+                 "level": level} if len(data) < full else None)
+        if trim:
+            self._log("brief", f"Grok brief data compacted {full}→{len(data)} chars "
+                               f"(system {len(system)})")
+        return system, head + data + tail, trim
 
     def _task_eco(self, task):
         """Solomon's 'Ads' delegation -> an open hub task for Eco (the agency's ad agent), so Eco
