@@ -152,7 +152,6 @@ def test_read_loop():
 
     def rt(name, inp, agent):
         reads.append((name, inp))
-        dash_live._TL.c["tainted"] = True
         return {"tours": 3}
     with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none"}), \
             mock.patch("grok_context.context_block", return_value=""), \
@@ -163,6 +162,16 @@ def test_read_loop():
     assert reads == [("api_get", {"path": "/api/daycare/x", "query": {"a": "1"}})], reads
     assert "READ RESULTS" in prompts[1] and '"tours":3' in prompts[1] and prompts[1].rstrip().endswith("YOU:")
     assert getattr(dash_live._TL, "c", None) is None                      # collector closed
+    posted = []
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none"}), \
+            mock.patch("grok_context.context_block", return_value=""), \
+            mock.patch.object(daycare_llm, "_grok_ask", mock.Mock(side_effect=[
+                blk({"do": "api_get", "args": {"path": "/api/health"}}),
+                "ok " + blk({"do": "post_slack", "args": {"text": "hi"}})])), \
+            mock.patch.object(dash_live, "run_tool", lambda *a: {"ok": 1}), \
+            mock.patch("telegram_io.send_biz", lambda *a: posted.append(a) or {}):
+        o = ga.owner_chat(sysf, "x", old)
+    assert not posted and "skipped" in o["reply"], (posted, o)            # a read taints: no self-run post
     # endless reads stop at MAX_ROUNDS and never run writes
     n = []
     with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none"}), \
