@@ -289,7 +289,9 @@ def _fit(v, cap):
                 stack += x
         if not best:
             break
-        big = max(best, key=lambda l: len(json.dumps(l, default=str)))
+        has_list = lambda l: any(isinstance(i, (dict, list)) and "[" in json.dumps(i, default=str) for i in l)
+        leaves = [l for l in best if not has_list(l)] or best      # innermost lists first: a stage list keeps every stage
+        big = max(leaves, key=lambda l: len(json.dumps(l, default=str)))
         n = len(big)
         big[:] = big[:2] + [{"_more": n - 2}]
     return v
