@@ -41,6 +41,7 @@ _EVENTS = collections.deque(maxlen=50)     # ponytail: in-memory only; resets on
 _LOCKS = {}
 _PROBES = {}                               # bot -> (time, ok, detail); health() reuses it for 60 s
 _PROBE_TTL = 60
+_ASK_FAILURE_TTL = 3600
 
 
 class GrokLoggedOut(RuntimeError):
@@ -240,7 +241,7 @@ _LAST = {}   # bot -> {"t": epoch, "ok": bool, "err": short text}: the dashboard
 
 
 def last():
-    return {k: dict(v) for k, v in _LAST.items()}
+    return {k: dict(v) for k, v in _LAST.copy().items()}
 
 
 def _grok_ask(system, user, bot="parents", timeout=None):
@@ -256,8 +257,12 @@ def _grok_ask(system, user, bot="parents", timeout=None):
 
 def _grok_ask_raw(system, user, bot="parents", timeout=None):
     timeout = timeout or int(os.environ.get("FORGE_GROK_TIMEOUT") or 120)
+    connectors = os.environ.get("FORGE_GROK_CONNECTORS", "").strip() if bot == "owner" else ""
+    actions = (f"You may use only these connectors to READ: {connectors}. "
+               "Never send, charge, post, delete or deploy with them. " if connectors else
+               "Do not take any action on your computer. ")
     iso = ("NEW REQUEST. Forget every earlier message and family in this chat. Use ONLY the text below. "
-           "Do not take any action on your computer. Do not open links, search the web or run code.\n\n")
+           + actions + "Do not open links, search the web or run code.\n\n")
     nonce = "req-" + uuid.uuid4().hex[:10]
     prompt = "REQUEST ID " + nonce + ". " + iso + (system + "\n\n---\n\n" if system else "") + user
     cap = int(os.environ.get("FORGE_GROK_MAX_PROMPT") or 60000)
@@ -376,7 +381,7 @@ def chat(system, user, max_tokens=600, bot="parents"):
 
 
 def health():
-    """Never raises. Grok is only probed when it is in use (mode != claude)."""
+    """Never raises. Recent ask failures count against health without a page probe for that bot."""
     m = mode()
     out = {"mode": m, "grok": {"ok": False, "detail": "not used (mode=claude)", "bots": {}},
            "claude": False, "fallback": "claude" if fallback_on() else "none", "fallbacks_24h": 0}
@@ -387,8 +392,13 @@ def health():
     try:
         out["fallbacks_24h"] = sum(1 for e in _EVENTS if e["kind"] == "fallback" and e["t"] > time.time() - 86400)
         if m != "claude":
+            cutoff = time.time() - _ASK_FAILURE_TTL
+            failed = {bot for bot, ask in last().items() if ask["ok"] is False and ask["t"] > cutoff}
             bots, details = {}, []
             for bot in [b.strip() for b in os.environ.get("FORGE_GROK_BOTS", "parents,owner").split(",") if b.strip()]:
+                if bot in failed:
+                    bots[bot] = False
+                    continue
                 cached = _PROBES.get(bot)
                 if not cached or time.time() - cached[0] > _PROBE_TTL:
                     try:
@@ -400,7 +410,9 @@ def health():
                     _PROBES[bot] = cached = (time.time(), ok, detail)
                 bots[bot] = cached[1]
                 details.append("%s: %s" % (bot, cached[2]))
-            out["grok"] = {"ok": bool(bots) and all(bots.values()), "detail": "; ".join(details), "bots": bots}
+            details.extend(f"{bot}: last ask failed" for bot in sorted(failed))
+            out["grok"] = {"ok": bool(bots) and all(bots.values()) and not failed,
+                           "detail": "; ".join(details), "bots": bots}
     except Exception as e:  # noqa: BLE001
         out["grok"]["detail"] = "health error: %s" % str(e)[:100]
     return out

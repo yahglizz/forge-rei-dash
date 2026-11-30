@@ -36,6 +36,21 @@ def _timeline(cid):
     return block.replace("FAMILY TIMELINE (oldest to newest)\n", "", 1)
 
 
+def found_timeline(people):
+    if not isinstance(people, list) or len(people) != 1 or not isinstance(people[0], dict):
+        return ""
+    person = people[0]
+    cid = person.get("id")
+    if not cid and person.get("kind") == "parent" and person.get("childId"):
+        import daycare_ghl
+        # ponytail: only children linked in the enrollment map resolve to GHL here.
+        contacts = {daycare_ghl.card_contact_id(card) for card, child in daycare_ghl._load_form_children().items()
+                    if child == person["childId"]}
+        if len(contacts) == 1:
+            cid = contacts.pop()
+    return _clip(_try(_timeline, cid), _TIME) if cid else ""
+
+
 def _try(fn, *a):
     try:
         return fn(*a) or ""

@@ -422,20 +422,35 @@ def _parse(raw):
 
 
 # ── the drafter (one Claude call) ─────────────────────────────────────────────
-def _system():
+def _system(bot="parents"):
     import agent_creed
     import daycare_context
-    rubric = daycare_context.load_skill("daycare-parent-reply.md").strip()
+    pack = ""
+    if daycare_llm.mode() == "grok" and os.environ.get("FORGE_GROK_LANE_PACK") == "1" and bot in ("parents", "payments"):
+        from grok_actions import _pack
+        pack = _pack(bot)
+    rubric = "" if pack else daycare_context.load_skill("daycare-parent-reply.md").strip()
     voice = daycare_context.load_skill("daycare-voice.md").strip()
     human = daycare_context.load_skill("daycare-humanizer.md").strip()
-    if not rubric or not voice or not human:
+    if not (pack or rubric) or not voice or not human:
         raise RuntimeError("daycare-parent-reply.md / daycare-voice.md / daycare-humanizer.md missing — no draft")
-    return ("You are Solomon's family-comms desk at A Touch of Blessings. You draft the next "
-            "text back to a parent; the owner approves and sends it. Output JSON only."
-            + agent_creed.block("daycare")
-            + daycare_context.context_block(6000)
-            + "\n\n=== PARENT REPLY RUBRIC + VERIFIED FACT SHEET (facts here win) ===\n" + rubric
-            + "\n\n=== HOW ATOB TEXTS (voice) ===\n" + voice
+    if pack:
+        # ponytail: keep the existing voice rules; omit transcripts and the repeated checklist to stay under 12K.
+        voice = voice.split("### Voice rules", 1)[-1].split("## Quick output checklist", 1)[0].strip()
+        base = (pack + "\n\n=== REPLY RUBRIC, SECTION 4 ===\n"
+                'Return only JSON: {"action":"draft | escalate | no_reply",'
+                '"category":"tour | pricing | subsidy | availability | enroll | logistics | payment | billing | '
+                'close | safety | complaint | custody | medical | hiring | other",'
+                '"draft":"parent text or empty for no_reply","why":"one line for the owner","unknowns":["facts to confirm"]}.\n'
+                "Never put a balance, amount, rate or due date in the parent draft, even if supplied in the request. "
+                "The bot rules and this rubric override voice examples.")
+    else:
+        base = ("You are Solomon's family-comms desk at A Touch of Blessings. You draft the next "
+                "text back to a parent; the owner approves and sends it. Output JSON only."
+                + agent_creed.block("daycare")
+                + daycare_context.context_block(6000)
+                + "\n\n=== PARENT REPLY RUBRIC + VERIFIED FACT SHEET (facts here win) ===\n" + rubric)
+    return (base + "\n\n=== HOW ATOB TEXTS (voice) ===\n" + voice
             + "\n\n=== HUMANIZER: SHORT, STRAIGHT, POLITE (apply to every draft; wins on style, never on facts) ===\n"
             + human)
 
@@ -551,8 +566,8 @@ def draft_reply(contact, ev, now, key=None):
         key = daycare_director._solomon_key()
     if not key and daycare_llm.claude_needed():
         raise RuntimeError("no Anthropic key for Solomon (SOLOMON_ANTHROPIC_API_KEY / ANTHROPIC_API_KEY)")
-    raw = daycare_llm.draft(_system(), _prompt(contact, ev, now), max_tokens=700, model=MODEL, key=key,
-                            bot=_bot_for(ev))
+    bot = _bot_for(ev)
+    raw = daycare_llm.draft(_system(bot), _prompt(contact, ev, now), max_tokens=700, model=MODEL, key=key, bot=bot)
     import grok_actions
     raw = grok_actions.parse(raw)[0]     # parent text is in this prompt: action blocks are stripped, never run
     out = _parse(raw)

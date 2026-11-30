@@ -6,6 +6,7 @@
 import json
 import os
 import sys
+import time
 import types
 from unittest import mock
 
@@ -131,5 +132,25 @@ assert g._on_fallback("x") is False          # send failure swallowed
 sys.modules["daycare_llm"] = None
 assert g.install_alert_hook() is False       # no-op when daycare_llm is missing
 print("ok   alert hook posts once per hour to the daycare chat, swallows errors, no-op without daycare_llm")
+
+sys.modules.pop("daycare_llm", None)
+import daycare_llm as dl
+
+now = time.time()
+asks = {"payments": {"t": now - 60, "ok": False, "err": "TimeoutError"},
+        "revive": {"t": now - 3601, "ok": False, "err": "TimeoutError"}}
+with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none",
+                                  "FORGE_GROK_BOTS": "parents,owner"}), \
+        mock.patch.object(dl, "last", return_value=asks), mock.patch.dict(dl._PROBES, clear=True), \
+        mock.patch.object(dl, "_key", return_value=None), \
+        mock.patch.object(dl, "_probe", return_value=(True, "ok")) as probe:
+    s = g.status(fresh=True)
+    assert s["grok"]["ok"] is False and "payments: last ask failed" in s["grok"]["detail"], s
+    assert "revive" not in s["grok"]["detail"] and "brief" not in s["grok"]["detail"]
+    by = {b["id"]: b for b in s["bots"]}
+    assert by["payments"]["probe"] is None and by["payments"]["lastOk"] is False
+    assert by["revive"]["lastOk"] is False and by["brief"]["lastOk"] is None
+    assert probe.call_args_list == [mock.call("parents"), mock.call("owner")]
+print("ok   status reports recent ask failures without probing extra bots")
 
 print("OK — grokbot status")

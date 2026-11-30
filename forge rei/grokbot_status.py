@@ -149,9 +149,10 @@ def status(ghl_client=None, fresh: bool = False) -> dict:
     h = _health()
     m = _llm()
     fallback = h.get("fallback", "claude")
+    grok = h.get("grok") or {"ok": False, "detail": _NO_LLM}
     out = {
         "mode": _try(lambda: str(m.mode()), "unknown") if m else "not installed",
-        "grok": h.get("grok") or {"ok": False, "detail": _NO_LLM},
+        "grok": grok,
         "stripe": _try(_stripe, {"atob": None, "amt": None, "detail": "probe failed"}),
         "ghl": _try(lambda: _ghl(ghl_client)),
         "supabase": _try(_supabase),
@@ -160,7 +161,7 @@ def status(ghl_client=None, fresh: bool = False) -> dict:
         "claude": None if fallback == "none" else _try(_claude),
         "fallback": fallback,
         "fallbacks24h": h.get("fallbacks_24h"),
-        "bots": _try(lambda: _bots(m, (h.get("grok") or {}).get("bots")), []),
+        "bots": _try(lambda: _bots(m, grok.get("bots")), []),
         "lastAction": _last_action(),
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

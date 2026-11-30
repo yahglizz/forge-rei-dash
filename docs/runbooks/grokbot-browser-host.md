@@ -17,7 +17,7 @@ xvfb or browser-harness installed there.
 
 ## Wiring (any option)
 1. On the host, start Chrome with `--remote-debugging-port=9222 --user-data-dir=<path>` (isolated profile).
-2. Owner logs in to grok.com once in that Chrome (and later the logins each bot's own computer needs).
+2. The owner signs in to grok.com in that Chrome profile.
 3. Copy `forge rei/marcus_state/grok_bots.json` to the box's `marcus_state/`.
 4. On the box set `BU_CDP_URL=http://<host>:9222` (over Tailscale, never the public internet), `FORGE_GROK_TIMEOUT=120`.
 5. `FORGE_DAYCARE_LLM=shadow`, restart `forge-reios`, watch `GET /api/grokbot/status`, compare `marcus_state/daycare_llm_shadow.jsonl`.
@@ -29,19 +29,29 @@ On the box set `FORGE_DAYCARE_LLM=grok` and `FORGE_DAYCARE_FALLBACK=none` (after
 needed for Replies, Revive, Brief, Ads or Solomon's chat. When Grok is down nothing is drafted: one alert an hour to the daycare chat
 (`Grok down, no Claude backup. Replies are paused.`), and the owner replies by hand. Wholesale, agency and other agents still need Claude.
 
-## Logins by bot (security rule, 2026-11-30)
-A Grok bot reads text and has a computer. Parent texts are untrusted: a parent could write instructions meant for the bot.
-- **ATOB Parents, Payments, Revive, Brief, Ads** read parent- or family-derived text. Their computers get **no logins**: no Stripe,
-  GHL, Supabase, Slack, or email. They draft text only. Every ask also tells them not to open links, search the web or run code.
-- **Owner Desk** reads only the owner's own messages. It is the only bot whose computer may be logged in to anything, and only to
-  what the owner types in (read-only roles where the service has them).
-- Grok's reply is dropped (Claude takes over) if it contains an email or a 10+ digit number we did not send it; Grok drafts are never auto-sent.
-- Chat threads are shared per bot (one running chat). The per-ask "forget earlier families" line is a best effort, not a wall.
+## Bot access (2026-11-30)
+
+- **ATOB Parents, Payments, Revive, Brief, and Ads** receive untrusted family text. Keep bot logins and connectors off for these lanes.
+  Their prompts forbid computer actions, opening links, web search, and code execution. Grok drafts require the owner's tap.
+- **Owner Desk** handles the owner's chat and may receive family data from approved FORGE read tools. Signing in to the host Chrome
+  gives the harness access to grok.com. The bot UI has no known sign-in path for the bot's own computer.
+- The grok.com **Connect apps** sidebar configures connectors at the account level. Per-bot availability is unconfirmed. After the owner
+  verifies which connectors Owner Desk can read, set `FORGE_GROK_CONNECTORS` to those names. The flag lists them in status and permits
+  read-only use in the Owner Desk prompt. It does not enforce permissions in grok.com.
+- The transport rejects replies containing an email or a 10+ digit number absent from the request. In Grok-only mode the draft is paused
+  on that failure. Each bot uses a shared chat thread, so the per-request reset is a prompt instruction.
+
+## Bot instructions
+
+`forge-daycare/grok/ATOB-BOT-owner.md` is generated. Change its source in `forge rei/build_grok_pack.py` and use
+`python3 build_grok_pack.py --check` from `forge rei/` to verify the pack. `FORGE_GROK_LANE_PACK=1` opts Parents and Payments into
+their short packs in Grok mode. Keep it off until the owner has compared the short and long drafts live.
 
 ## Mac host (live 2026-11-30, owner chose "do it on the Mac")
 Option C, done with a reverse SSH tunnel instead of Tailscale, so only the box's own localhost can reach the browser:
-- Mac: a **dedicated** Chrome profile `/Volumes/AgentDrive/claude/grokbot-chrome` on `127.0.0.1:9223`, only logged in to grok.com. Never tunnel the
-  owner's main Chrome (it listens on 9222 and holds every account they are signed in to).
+- Mac: a **dedicated** Chrome profile `/Volumes/AgentDrive/claude/grokbot-chrome` on `127.0.0.1:9223`, signed in to grok.com.
+  The tunnel grants control of that entire profile. Keep the owner's main Chrome out of the tunnel and sign out of other services
+  in the dedicated profile after connector setup.
 - Mac launch agents (copies in `deploy/grokbot-host/mac/`): `com.forge.grokbot-chrome` (that Chrome), `com.forge.grokbot-tunnel`
   (`ssh -R 127.0.0.1:9223:127.0.0.1:9223` to the box; `-F /dev/null` because launchd cannot read `~/.ssh/config`'s include on the external drive),
   `com.forge.grokbot-awake` (`caffeinate -i`). Logs go to `~/Library/Logs/grokbot-*.err` (launchd cannot write logs to the external drive).

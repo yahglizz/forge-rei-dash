@@ -367,6 +367,31 @@ def test_humanizer_rules_ride_every_draft():
     assert dr.MAX_CHARS == 320 and "long" in dr.flags("x" * 321) and "long" not in dr.flags("x" * 300)
 
 
+def test_grok_lane_pack():
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_GROK_LANE_PACK": "0"}):
+        full = dr._system()
+        assert len(full) > 12000 and dr._system("payments") == full
+        os.environ.pop("FORGE_GROK_LANE_PACK")
+        assert dr._system() == full
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_GROK_LANE_PACK": "1"}), \
+            mock.patch.object(dr.daycare_llm, "draft", return_value='{"action":"draft","draft":"I can check."}') as draft:
+        cases = (("parents", "can I tour?", "answer parents and leads"),
+                 ("payments", "did you get my payment?", "billing questions from parents"))
+        for bot, body, lane in cases:
+            ev = [{"dir": "inbound", "body": body, "t": NOW, "auto": False}]
+            assert dr.draft_reply({}, ev, NOW, key="fake")["draft"] == "I can check."
+            system = draft.call_args.args[0]
+            assert draft.call_args.kwargs["bot"] == bot
+            assert system.startswith("# ATOB-BOT: how you work") and lane in system and len(system) < 12000
+            assert all(rule in system for rule in ("Reply STOP", "separate", "balance", "HOW ATOB TEXTS", "HUMANIZER",
+                                                   '"unknowns"', "Never put a balance, amount, rate or due date"))
+        for mode in ("claude", "shadow"):
+            with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": mode}):
+                assert dr._system() == full
+        with mock.patch("grok_actions._pack", return_value=""):
+            assert dr._system() == full
+
+
 def test_owner_handoff():
     sent = []
     import telegram_io
@@ -428,6 +453,7 @@ if __name__ == "__main__":
     test_pricing_card_layout_and_retry()
     test_age_from_website_form()
     test_humanizer_rules_ride_every_draft()
+    test_grok_lane_pack()
     test_ai_down_stops_sweep()
     ins = lambda b: [{"dir": "outbound", "body": "hi"}, {"dir": "inbound", "body": b}]
     assert dr._bot_for(ins("did my payment go through?")) == "payments"

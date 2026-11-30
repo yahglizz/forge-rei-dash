@@ -1,6 +1,7 @@
 """Self-check for daycare_llm: mode parsing, claude/shadow/grok routing, fallbacks, strip_stop,
 the Grok transport (subprocess mocked), health(). No network, no browser, no Claude.
 Run: python3 test_daycare_llm.py"""
+import json
 import os
 import subprocess
 import sys
@@ -225,6 +226,22 @@ def t_grok_transport():
     os.environ.pop("FORGE_GROK_URL_PARENTS", None)
 
 
+def t_connectors_prefix():
+    strict = "Do not take any action on your computer. "
+    owner = "You may use only these connectors to READ: Slack, Stripe. Never send, charge, post, delete or deploy with them. "
+    cases = [("owner", "Slack, Stripe", owner), ("owner", "", strict)]
+    cases += [(bot, "Slack, Stripe", strict) for bot in ("parents", "payments", "revive", "brief", "ads")]
+    for bot, connectors, actions in cases:
+        with mock.patch.dict(os.environ, {"FORGE_GROK_CONNECTORS": connectors}), \
+                mock.patch.object(dl.uuid, "uuid4", return_value=mock.Mock(hex="1234567890")), \
+                mock.patch.object(dl, "_harness", return_value="<<<GROK_REPLY\nhello\nGROK_REPLY>>>\n") as harness:
+            dl._grok_ask("SYS", "USR", bot)
+        prompt = ("REQUEST ID req-1234567890. NEW REQUEST. Forget every earlier message and family in this chat. "
+                  "Use ONLY the text below. " + actions + "Do not open links, search the web or run code.\n\n"
+                  "SYS\n\n---\n\nUSR")
+        assert json.dumps(prompt) in harness.call_args.args[0], bot
+
+
 def t_cdp_targets():
     shared = "http://shared.example:9222"
     parents = "http://parents.example:9222/"
@@ -274,13 +291,16 @@ def t_host_unreachable():
         assert event["kind"] == "fallback" and event["bot"] == "parents"
         assert event["reason"] == "GrokHostUnreachable: grok host unreachable"
         alert.assert_called_once_with(event["reason"])
-        assert dl.health()["grok"] == {
+        with mock.patch.dict(dl._LAST, clear=True):      # probe-only health, as on startup
+            health = dl.health()["grok"]
+        assert health == {
             "ok": False, "bots": {"parents": False, "owner": False, "staff": True},
             "detail": "parents: host unreachable; owner: logged out; staff: ok",
         }
         assert run_harness.call_count == 2
 
 
+@mock.patch.dict(dl._LAST, clear=True)
 def t_health():
     setmode(None)
     with mock.patch.object(dl, "_key", return_value="k"):
@@ -307,6 +327,25 @@ def t_health():
     finally:
         dl._PROBES.clear()
         setmode(None)
+
+def t_health_recent_asks():
+    now = time.time()
+    failures = {bot: {"t": now - age, "ok": False}
+                for bot, age in (("payments", 60), ("parents", 60), ("revive", 3601))}
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_GROK_BOTS": "parents,owner"}), \
+            mock.patch.dict(dl._LAST, failures, clear=True), mock.patch.dict(dl._PROBES, clear=True), \
+            mock.patch.object(dl, "_key", return_value=None), \
+            mock.patch.object(dl, "_probe", return_value=(True, "ok")) as probe:
+        h = dl.health()["grok"]
+        assert h == {"ok": False, "bots": {"parents": False, "owner": True},
+                     "detail": "owner: ok; parents: last ask failed; payments: last ask failed"}, h
+        probe.assert_called_once_with("owner")
+        dl._LAST["payments"] = {"t": now, "ok": True}
+        dl._LAST["parents"]["t"] = now - 3601
+        h = dl.health()["grok"]
+        assert h == {"ok": True, "bots": {"parents": True, "owner": True}, "detail": "parents: ok; owner: ok"}, h
+        assert probe.call_args_list == [mock.call("owner"), mock.call("parents")]
+
 
 @mock.patch.dict(os.environ, {"FORGE_GROK_CDP_PARENTS": "", "BU_CDP_URL": ""})
 def t_leak_guard_and_tap_only():
@@ -363,9 +402,11 @@ for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_
                  ("shadow returns claude, logs grok", t_shadow), ("grok falls back to claude + hook", t_grok_fallback),
                  ("grok-only raises and records outage without calling Claude", t_grok_no_fallback),
                  ("strip_stop", t_strip_stop), ("grok transport (mocked)", t_grok_transport),
+                 ("connectors are read-only and owner-only; empty env keeps the strict prefix", t_connectors_prefix),
                  ("CDP target override, shared fallback, and local default", t_cdp_targets),
                  ("CDP outage falls back and is distinct from logout", t_host_unreachable),
                  ("health never raises", t_health),
+                 ("recent ask failures affect health without probing the failed bots", t_health_recent_asks),
                  ("leak guard, no-links prefix, grok drafts tap-only", t_leak_guard_and_tap_only),
                  ("grok-only needs no Claude key or credits", t_grok_only_needs_no_claude),
                  ("unsent message and oversize prompt raise", t_not_sent_and_too_long)):
