@@ -115,30 +115,40 @@ try:
         print("GROK_LOGGED_OUT" if re.search(r"sign in|log in|sign up", body, re.I) else "GROK_NO_COMPOSER")
     else:
         js("document.querySelector(" + json.dumps(comp) + ").focus()")
+        n0 = js("document.querySelectorAll(" + json.dumps(umsg) + ").length") or 0
         for i in range(0, len(prompt), 2500):   # one huge insert times out in the editor; chunks do not
             js("document.execCommand('insertText', false, " + json.dumps(prompt[i:i + 2500]) + ")")
         wait(0.8)
         press_key("Enter")
-        # reply = everything in the transcript after OUR newest message (grok truncates long user text, so
-        # we never match on its content); drop the live status lines grok shows while it works.
-        last_js = ("(function(){{var sc=document.querySelector(" + json.dumps(rsel) + ");if(!sc)return '';"
-                   "var u=sc.querySelectorAll(" + json.dumps(umsg) + ");if(!u.length)return '';"
-                   "var r=document.createRange();r.setStartAfter(u[u.length-1]);r.setEnd(sc,sc.childNodes.length);"
-                   "return r.toString()}})()")
-        t0, prev, same, out = time.time(), "", 0, ""
-        while time.time() - t0 < limit:
+        sent = False   # a message grok refused (too long) must never be answered with its previous reply
+        for _ in range(20):
             wait(1)
-            cur = "\\n".join(l for l in (js(last_js) or "").splitlines()
-                            if l.strip() and l.strip() not in ("Working", "Thinking", "Show more")).strip()
-            same = same + 1 if cur and cur == prev else 0
-            prev = cur
-            if same >= 3:
-                out = cur
+            if (js("document.querySelectorAll(" + json.dumps(umsg) + ").length") or 0) > n0:
+                sent = True
                 break
-        print("<<<GROK_REPLY" if out else "GROK_TIMEOUT")
-        if out:
-            print(out)
-            print("GROK_REPLY>>>")
+        if not sent:
+            print("GROK_NOT_SENT")
+        else:
+            # reply = everything in the transcript after OUR newest message (grok truncates long user text, so
+            # we never match on its content); drop the live status lines grok shows while it works.
+            last_js = ("(function(){{var sc=document.querySelector(" + json.dumps(rsel) + ");if(!sc)return '';"
+                       "var u=sc.querySelectorAll(" + json.dumps(umsg) + ");if(!u.length)return '';"
+                       "var r=document.createRange();r.setStartAfter(u[u.length-1]);r.setEnd(sc,sc.childNodes.length);"
+                       "return r.toString()}})()")
+            t0, prev, same, out = time.time(), "", 0, ""
+            while time.time() - t0 < limit:
+                wait(1)
+                cur = "\\n".join(l for l in (js(last_js) or "").splitlines()
+                                if l.strip() and l.strip() not in ("Working", "Thinking", "Show more")).strip()
+                same = same + 1 if cur and cur == prev else 0
+                prev = cur
+                if same >= 3:
+                    out = cur
+                    break
+            print("<<<GROK_REPLY" if out else "GROK_TIMEOUT")
+            if out:
+                print(out)
+                print("GROK_REPLY>>>")
 finally:
     close_tab(tid)
 '''
@@ -219,6 +229,9 @@ def _grok_ask(system, user, bot="parents", timeout=None):
     iso = ("NEW REQUEST. Forget every earlier message and family in this chat. Use ONLY the text below. "
            "Do not take any action on your computer. Do not open links, search the web or run code.\n\n")
     prompt = iso + (system + "\n\n---\n\n" if system else "") + user
+    cap = int(os.environ.get("FORGE_GROK_MAX_PROMPT") or 60000)
+    if len(prompt) > cap:
+        raise RuntimeError("prompt too long for grok (%d > %d chars)" % (len(prompt), cap))
     script = _ASK.format(url=json.dumps(_url(bot)), prompt=json.dumps(prompt, ensure_ascii=False),
                          limit=timeout, comp=json.dumps(_COMPOSER),
                          rsel=json.dumps(os.environ.get("FORGE_GROK_REPLY_SEL") or _SCROLLER), umsg=json.dumps(_USERMSG))
@@ -226,6 +239,8 @@ def _grok_ask(system, user, bot="parents", timeout=None):
         out = _harness(script, bot, timeout + 60)
     if "GROK_LOGGED_OUT" in out:
         raise GrokLoggedOut("grok.com shows a login wall for bot %s" % bot)
+    if "GROK_NOT_SENT" in out:
+        raise RuntimeError("grok did not accept the message (too long?)")
     if "GROK_NO_COMPOSER" in out:
         raise RuntimeError("grok.com composer not found")
     if "GROK_TIMEOUT" in out:

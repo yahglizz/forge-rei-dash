@@ -23,6 +23,7 @@ shadow-logged. grok: Grok answers; any Grok failure runs the OLD Claude path (wi
 """
 from __future__ import annotations
 
+import os
 import json
 import re
 import threading
@@ -175,7 +176,8 @@ def run(actions, *, source, tainted=False):
 
 def _prompt(system_fn, message, history_text, contact_id):
     import grok_context
-    system = system_fn() + caveman.employee_block()          # employee style LAST
+    # grok refuses a ~80K-char message: keep the head (creed, identity, brief); the employee style still goes LAST
+    system = system_fn()[:int(os.environ.get("FORGE_GROK_SYSTEM_CAP") or 30000)] + caveman.employee_block()
     ctx = grok_context.context_block(message, contact_id)
     user = (history_text or "") + f"OPERATOR: {message}\n" + (("\n" + ctx + "\n") if ctx else "") + "YOU:"
     # tainted = outside text may be in the prompt: this turn's lookup, or any earlier thread row (rows carry no clean flag here)

@@ -340,6 +340,24 @@ def t_grok_only_needs_no_claude():
         with env(m, fb):
             assert dl.claude_needed() is True, (m, fb)
 
+@mock.patch.dict(os.environ, {"FORGE_GROK_CDP_PARENTS": "", "BU_CDP_URL": ""})
+def t_not_sent_and_too_long():
+    with mock.patch.object(dl, "_harness", return_value="GROK_NOT_SENT\n"):
+        try:
+            dl._grok_ask("S", "U", "parents")
+            raise AssertionError("must raise")
+        except RuntimeError as e:
+            assert "did not accept" in str(e)
+    with mock.patch.object(dl, "_harness", side_effect=AssertionError("never sent")):
+        try:
+            dl._grok_ask("S" * 61000, "U", "parents")
+            raise AssertionError("must raise")
+        except RuntimeError as e:
+            assert "too long" in str(e)
+    with mock.patch.object(dl, "_harness", return_value="<<<GROK_REPLY\nx\nGROK_REPLY>>>\n") as h:
+        dl._grok_ask("S" * 5000, "U", "parents")
+        assert h.call_args.args[0].count("insertText") == 1 and "range(0, len(prompt), 2500)" in h.call_args.args[0]
+
 
 for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_claude_never_touches_grok),
                  ("shadow returns claude, logs grok", t_shadow), ("grok falls back to claude + hook", t_grok_fallback),
@@ -349,6 +367,7 @@ for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_
                  ("CDP outage falls back and is distinct from logout", t_host_unreachable),
                  ("health never raises", t_health),
                  ("leak guard, no-links prefix, grok drafts tap-only", t_leak_guard_and_tap_only),
-                 ("grok-only needs no Claude key or credits", t_grok_only_needs_no_claude)):
+                 ("grok-only needs no Claude key or credits", t_grok_only_needs_no_claude),
+                 ("unsent message and oversize prompt raise", t_not_sent_and_too_long)):
     run(name, fn)
 print("daycare_llm OK")

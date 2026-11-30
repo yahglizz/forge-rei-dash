@@ -140,10 +140,17 @@ def test_harness_script_is_injection_safe():
         typed = []
         exprs = captured.setdefault("js", [])
 
+        sent = [0]   # the transport checks the user-message count rose after Enter
+
         def fake_js(e):
             exprs.append(e)
-            if "createRange" in e or "insertText" in e:
+            if "insertText" in e:
+                sent[0] = 1
                 return "answer"
+            if "createRange" in e:
+                return "answer"
+            if "querySelectorAll(" in e and e.endswith(".length"):
+                return sent[0]
             return True if "querySelector(" in e and "innerText" not in e else "answer"
         g = {"new_tab": lambda u: 1, "close_tab": lambda t: None, "wait_for_load": lambda: None,
              "wait": lambda s: None, "press_key": lambda k: None, "type_text": typed.append, "js": fake_js}
@@ -170,3 +177,15 @@ if __name__ == "__main__":
     test_parent_injection_never_executes()
     test_seam_modes()
     test_harness_script_is_injection_safe()
+
+
+def test_system_capped_employee_last():
+    import grok_actions as ga
+    from unittest import mock
+    with mock.patch("grok_context.context_block", return_value=""):
+        system, _u, _t = ga._prompt(lambda: "X" * 90000, "hi", "", None)
+    assert len(system) < 34000 and system.rstrip("\n").endswith(ga.caveman.employee_block().rstrip("\n")[-40:]), len(system)
+    print("ok system cap: 90K director prompt trimmed, employee style still last")
+
+
+test_system_capped_employee_last()
