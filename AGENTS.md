@@ -20,6 +20,10 @@ own. One agent per business (three active, one archived) + the CEO, Orion.*
 
 ---
 
+> **Picking up from another agent (Claude ↔ Codex)?** Read [`docs/checkpoints/README.md`](docs/checkpoints/README.md)
+> and the workstream file in that folder (Grokbot: [`docs/checkpoints/grokbot.md`](docs/checkpoints/grokbot.md)) **first**.
+> Update it after every pushed commit and every live test.
+
 ## The one rule that governs every agent
 
 **Propose → review → execute.** No agent takes an outward or irreversible action

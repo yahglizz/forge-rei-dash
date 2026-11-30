@@ -118,13 +118,22 @@ try:
         n0 = js("document.querySelectorAll(" + json.dumps(umsg) + ").length") or 0
         for i in range(0, len(prompt), 2500):   # one huge insert times out in the editor; chunks do not
             js("document.execCommand('insertText', false, " + json.dumps(prompt[i:i + 2500]) + ")")
-        wait(0.8)
-        press_key("Enter")
-        sent = False   # a message grok refused (too long) must never be answered with its previous reply
-        for _ in range(20):
+        prev_len = -1   # a long insert keeps rendering after execCommand returns: Enter too early is swallowed
+        for _ in range(40):
             wait(1)
-            if (js("document.querySelectorAll(" + json.dumps(umsg) + ").length") or 0) > n0:
-                sent = True
+            cur_len = js("(document.querySelector(" + json.dumps(comp) + ").innerText||'').length") or 0
+            if cur_len and cur_len == prev_len:
+                break
+            prev_len = cur_len
+        sent = False   # a message grok refused (too long) must never be answered with its previous reply
+        for attempt in range(2):
+            press_key("Enter")
+            for _ in range(20 if attempt == 0 else 12):
+                wait(1)
+                if (js("document.querySelectorAll(" + json.dumps(umsg) + ").length") or 0) > n0:
+                    sent = True
+                    break
+            if sent:
                 break
         if not sent:
             print("GROK_NOT_SENT")
