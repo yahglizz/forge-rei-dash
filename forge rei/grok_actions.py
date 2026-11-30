@@ -273,8 +273,21 @@ def _squeeze(v, depth=0):
 
 
 def _fit(v, cap):
-    """Shrink the biggest lists (keep 2 items + a "_more" count) until the JSON fits, so every group's own count survives."""
-    for _ in range(200):
+    """Shrink big lists (keep a few items + a "_more" count) until the JSON fits, so every group's own count survives.
+    Phase 1: a list nested inside another list's items (a stage's cards) keeps 3. Phase 2: the biggest innermost list, one at a time."""
+    def cut(x, nested):
+        if isinstance(x, dict):
+            for y in x.values():
+                cut(y, nested)
+        elif isinstance(x, list):
+            if nested and len(x) > 3:
+                n = len(x)
+                x[:] = x[:3] + [{"_more": n - 3}]
+            for y in x:
+                cut(y, True)
+    if len(json.dumps(v, default=str, separators=(",", ":"))) > cap:
+        cut(v, False)
+    for _ in range(2000):
         if len(json.dumps(v, default=str, separators=(",", ":"))) <= cap:
             break
         best = []

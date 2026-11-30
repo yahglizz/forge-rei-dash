@@ -196,7 +196,10 @@ def test_read_loop():
     big = {"stages": [{"name": f"s{i}", "count": 30, "cards": [{"n": "x" * 80} for _ in range(30)]} for i in range(6)]}
     fit = ga._fit(big, 3000)
     assert len(json.dumps(fit, separators=(",", ":"))) <= 3000 and [st["count"] for st in fit["stages"]] == [30] * 6, len(json.dumps(fit))
-    assert fit["stages"][0]["cards"][-1] == {"_more": 28}
+    assert fit["stages"][0]["cards"][-1] == {"_more": 27} or fit["stages"][0]["cards"][-1] == {"_more": 28}, fit["stages"][0]["cards"][-1]
+    tagged = {"stages": [{"name": f"s{i}", "count": 9, "cards": [{"n": "x" * 40, "tags": [f"t{j}" for j in range(20)]} for _ in range(9)]} for i in range(6)]}
+    fit2 = ga._fit(tagged, 2500)
+    assert len(json.dumps(fit2, separators=(",", ":"))) <= 2500 and len(fit2["stages"]) == 6 and all(st["count"] == 9 for st in fit2["stages"])
     print("ok read loop: read runs, result fed back, bounded rounds")
 
 
