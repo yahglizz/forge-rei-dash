@@ -4,16 +4,17 @@ FORGE_DAYCARE_LLM (env), default `claude`:
   claude  today's behaviour: review_agent._claude, nothing else touched.
   shadow  Claude answers and is returned. Grok is asked too, on a daemon thread; its text is only
           appended to marcus_state/daycare_llm_shadow.jsonl for the owner to compare. Never returned.
-  grok    Grok answers (a logged-in grok.com tab driven by the `browser-harness` CLI). On any error,
-          timeout, empty reply or logged-out session it falls back to Claude and records the fallback
-          (events(), on_fallback hook) so the caller can raise an alert.
+  grok    Grok answers (a logged-in grok.com tab driven by the `browser-harness` CLI). On failure,
+          records the outage (events(), on_fallback hook) and falls back to Claude by default.
+
+FORGE_DAYCARE_FALLBACK=none raises GrokUnavailable on a Grok failure in grok mode.
 
 Grok is not an Anthropic call, so it does not go through review_agent's model gate; the Claude path
 still does. One Grok call per bot at a time (per-bot lock), and each bot has its own browser-harness
 daemon (BU_NAME=grok-<bot>) so one bot's tab never clobbers another's.
 
-Public API: mode, draft, chat, health, events, strip_stop, on_fallback, GrokLoggedOut,
-GrokHostUnreachable, _grok_ask.
+Public API: mode, fallback_on, draft, chat, health, events, strip_stop, on_fallback, GrokLoggedOut,
+GrokHostUnreachable, GrokUnavailable, _grok_ask.
 """
 from __future__ import annotations
 
@@ -49,9 +50,22 @@ class GrokHostUnreachable(RuntimeError):
     """Chrome's configured CDP endpoint did not answer."""
 
 
+class GrokUnavailable(RuntimeError):
+    """Grok failed and Claude fallback is disabled."""
+
+
 def mode():
     m = os.environ.get("FORGE_DAYCARE_LLM", "claude").strip().lower()
     return m if m in MODES else "claude"
+
+
+def claude_needed():
+    """False only when Grok is the sole writer (mode grok, fallback none): no Anthropic key or credit is required then."""
+    return not (mode() == "grok" and not fallback_on())
+
+
+def fallback_on():
+    return os.environ.get("FORGE_DAYCARE_FALLBACK", "claude").strip().lower() != "none"
 
 
 # A parent-facing text never carries an opt-out line (project rule). Grok may add one on its own.
@@ -281,8 +295,12 @@ def _route(system, user, bot, ask_claude):
             if not text:
                 raise RuntimeError("empty grok reply")
             return text
-        except Exception as e:  # noqa: BLE001 - any Grok failure means Claude answers
-            _fallback("%s: %s" % (type(e).__name__, e), bot)
+        except Exception as e:  # noqa: BLE001 - apply fallback policy to any Grok failure
+            reason = f"{type(e).__name__}: {e}"
+            if not fallback_on():
+                _fallback(f"NoFallback: {reason}", bot)
+                raise GrokUnavailable(f"grok down, no fallback: {reason[:160]}") from e
+            _fallback(reason, bot)
             return ask_claude()
     out = ask_claude()
     if m == "shadow":
@@ -305,7 +323,7 @@ def health():
     """Never raises. Grok is only probed when it is in use (mode != claude)."""
     m = mode()
     out = {"mode": m, "grok": {"ok": False, "detail": "not used (mode=claude)", "bots": {}},
-           "claude": False, "fallbacks_24h": 0}
+           "claude": False, "fallback": "claude" if fallback_on() else "none", "fallbacks_24h": 0}
     try:
         out["claude"] = bool(_key())
     except Exception:  # noqa: BLE001

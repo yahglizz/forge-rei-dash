@@ -35,6 +35,7 @@ from pathlib import Path
 import forge_atomic
 import forge_heartbeat
 import forge_ops
+import daycare_llm
 import pipeboard_io as pb
 
 HERE = Path(__file__).resolve().parent
@@ -823,7 +824,7 @@ def judge(result: dict, c: dict, mkt: dict | None) -> dict:
     fallback = {"vetoes": {}, "creativeBrief": {}, "judge": "rules-only",
                 "note": _rules_note(result, c)}
     key = _claude_key()
-    if not key or not (result["decisions"] or result["refresh"] or result["entities"]):
+    if (not key and daycare_llm.claude_needed()) or not (result["decisions"] or result["refresh"] or result["entities"]):
         return fallback
     try:
         import agent_creed
@@ -841,8 +842,8 @@ def judge(result: dict, c: dict, mkt: dict | None) -> dict:
             for i, d in enumerate(result["decisions"])],
             "entities": result["entities"][:25], "refresh": result["refresh"][:6],
             "marketWinnersSummary": (mkt or {}).get("summary", "not available")}, default=str)[:9000]
-        raw = review_agent._claude(key, system, user, max_tokens=900, model=review_agent.SMART_MODEL,
-                                   effort="low")
+        raw = daycare_llm.draft(system, user, max_tokens=900, model=review_agent.SMART_MODEL,
+                                effort="low", bot="ads", key=key)
         j = _json(raw)
         vetoes = {int(v["i"]): str(v.get("reason") or "vetoed")[:200] for v in j.get("vetoes") or []
                   if isinstance(v, dict) and str(v.get("i", "")).isdigit()

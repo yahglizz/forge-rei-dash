@@ -434,7 +434,9 @@ def _director_chat(agent_id, message, history, floor=None):
         except Exception:
             key = None
     key = key or review_agent._api_key()
-    if not key:
+    import grok_actions   # FORGE_DAYCARE_LLM=claude, a teammate consult or a background run: old_path()
+    grok_chat = agent_id == "solomon" and grok_actions.interactive()
+    if not key and not grok_chat:   # Grok answers Solomon without any Anthropic key
         return {"needsKey": True,
                 "reply": f"Add an Anthropic key to {env_name} so I can answer."}
     system = _director_system(agent_id, floor)
@@ -450,8 +452,7 @@ def _director_chat(agent_id, message, history, floor=None):
                     "agent": meta["name"]}
         return {"reply": reply or "On it.", "agent": meta["name"]}
 
-    import grok_actions   # FORGE_DAYCARE_LLM=claude, a teammate consult or a background run: old_path()
-    if agent_id != "solomon" or not grok_actions.interactive():
+    if not grok_chat:
         return old_path()
     return grok_actions.owner_chat(lambda: system, message, old_path, _history_block(history))
 

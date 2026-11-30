@@ -88,9 +88,10 @@ def _one(a, tainted):
         import grokbot_status
         st = grokbot_status.status()
         g = st.get("grok") or {}
+        claude = "unused" if st.get("fallback") == "none" else ("ok" if st.get("claude") else "no key")
         return caveman.receipt(done="read bot status",
                                result=f"mode {st.get('mode')}, grok {'ok' if g.get('ok') else 'down'}, "
-                                      f"claude {'ok' if st.get('claude') else 'no key'}, "
+                                      f"claude {claude}, "
                                       f"{st.get('fallbacks24h') or 0} fallbacks in 24h")
     if do in ("bus_note", "post_slack"):
         text = _s(args.get("text"), 600)
@@ -201,8 +202,13 @@ def owner_chat(system_fn, message, old_path, history_text="", contact_id=None):
         text = daycare_llm._grok_ask(system, user, BOT)
         if not (text or "").strip():
             raise RuntimeError("empty grok reply")
-    except Exception as e:  # noqa: BLE001 - any Grok failure: the old Claude path, with its tools
-        daycare_llm._fallback("%s: %s" % (type(e).__name__, e), BOT)
+    except Exception as e:  # noqa: BLE001 - apply fallback policy to any Grok failure
+        reason = f"{type(e).__name__}: {e}"
+        if not daycare_llm.fallback_on():
+            daycare_llm._fallback(f"NoFallback: {reason}", BOT)
+            return {"reply": "Not done: Grok bot is down. Fix: check the Grok host and log in to grok.com.",
+                    "agent": "Solomon", "via": "grok"}
+        daycare_llm._fallback(reason, BOT)
         return old_path()
     clean, acts = parse(text)
     receipts = run(acts, source="owner_chat", tainted=tainted)   # outside text read = taps, as in dash_live

@@ -70,6 +70,7 @@ def t_claude_never_touches_grok():
 
 @mock.patch.object(dl, "_probe", return_value=(True, "ok"))
 @mock.patch.object(dl, "_key", return_value="k")
+@mock.patch.dict(os.environ, {"FORGE_DAYCARE_FALLBACK": "none"})
 def t_shadow(_key, _probe):
     setmode("shadow")
     calls = []
@@ -101,8 +102,10 @@ def t_shadow(_key, _probe):
 
 @mock.patch.object(dl, "_probe", return_value=(True, "ok"))
 @mock.patch.object(dl, "_key", return_value="k")
+@mock.patch.dict(os.environ)
 def t_grok_fallback(_key, _probe):
     setmode("grok")
+    os.environ.pop("FORGE_DAYCARE_FALLBACK", None)
     seen = []
     dl.on_fallback = seen.append
     cases = [RuntimeError("boom"), TimeoutError("slow"), dl.GrokLoggedOut("wall"), None, "", "   "]
@@ -130,10 +133,33 @@ def t_grok_fallback(_key, _probe):
              mock.patch.object(review_agent, "_claude", fake_claude([])):
             with mock.patch.object(dl, "_key", return_value="k"):
                 assert dl.chat("s", "u") == CLAUDE
-        assert dl.health()["fallbacks_24h"] >= len(cases)
+        health = dl.health()
+        assert health["fallbacks_24h"] >= len(cases) and health["fallback"] == "claude"
     finally:
         dl.on_fallback = None
         setmode(None)
+
+
+def t_grok_no_fallback():
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none"}), \
+            mock.patch.object(dl, "_grok_ask", side_effect=TimeoutError("slow")), \
+            mock.patch.object(dl, "_ask_claude") as claude, \
+            mock.patch.object(dl, "on_fallback") as hook, \
+            mock.patch.object(dl, "_key", return_value="k"), \
+            mock.patch.object(dl, "_probe", return_value=(False, "timeout")):
+        for call in (dl.draft, dl.chat):
+            try:
+                call("sys", "usr")
+            except dl.GrokUnavailable as e:
+                assert str(e) == "grok down, no fallback: TimeoutError: slow", e
+            else:
+                raise AssertionError("expected GrokUnavailable")
+        claude.assert_not_called()
+        hook.assert_has_calls([mock.call("NoFallback: TimeoutError: slow")] * 2)
+        event = dl.events()[-1]
+        assert (event["kind"], event["reason"], event["bot"]) == ("fallback", "NoFallback: TimeoutError: slow", "parents")
+        health = dl.health()
+        assert health["claude"] is True and health["fallback"] == "none"
 
 
 def t_strip_stop():
@@ -302,13 +328,27 @@ def t_leak_guard_and_tap_only():
          mock.patch.object(dr.daycare_leads, "in_hours", return_value=True), mock.patch.object(dr.daycare_llm, "mode", return_value="grok"):
         assert dr.auto_send(object(), 1.0) == {"sent": 0, "skipped": "grok_drafts_are_tap_only"}
 
+def t_grok_only_needs_no_claude():
+    def env(m, fb):
+        return mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": m, "FORGE_DAYCARE_FALLBACK": fb})
+    with env("grok", "none"):
+        assert dl.claude_needed() is False
+        with mock.patch.object(dl, "_grok_ask", return_value="hi"), \
+             mock.patch.object(dl, "_ask_claude", side_effect=AssertionError("claude called")):
+            assert dl.draft("s", "u", key=None) == "hi", "no Anthropic key needed"
+    for m, fb in (("grok", "claude"), ("claude", "none"), ("shadow", "none")):
+        with env(m, fb):
+            assert dl.claude_needed() is True, (m, fb)
+
 
 for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_claude_never_touches_grok),
                  ("shadow returns claude, logs grok", t_shadow), ("grok falls back to claude + hook", t_grok_fallback),
+                 ("grok-only raises and records outage without calling Claude", t_grok_no_fallback),
                  ("strip_stop", t_strip_stop), ("grok transport (mocked)", t_grok_transport),
                  ("CDP target override, shared fallback, and local default", t_cdp_targets),
                  ("CDP outage falls back and is distinct from logout", t_host_unreachable),
                  ("health never raises", t_health),
-                 ("leak guard, no-links prefix, grok drafts tap-only", t_leak_guard_and_tap_only)):
+                 ("leak guard, no-links prefix, grok drafts tap-only", t_leak_guard_and_tap_only),
+                 ("grok-only needs no Claude key or credits", t_grok_only_needs_no_claude)):
     run(name, fn)
 print("daycare_llm OK")

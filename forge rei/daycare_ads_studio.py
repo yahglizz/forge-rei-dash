@@ -49,6 +49,7 @@ from pathlib import Path
 import agency_ads
 import agency_eco
 import daycare_context
+import daycare_llm
 
 HERE = Path(__file__).resolve().parent
 STORE = HERE / "marcus_state" / "daycare_ideas.json"
@@ -300,7 +301,7 @@ def ideas(account=None, extra="", feed=None):
     liked instead of regenerating and losing it.
     """
     key, _src = agency_eco._agency_key()
-    if not key:
+    if not key and daycare_llm.claude_needed():
         return {"ok": False, "error": "No Anthropic key — add one to daycare.env."}
     ctx, unknown, err = build_prompt(extra, feed)
 
@@ -308,8 +309,8 @@ def ideas(account=None, extra="", feed=None):
     user = ("Draft 3 fresh, COMPLETE enrollment ad concepts for A Touch of Blessings — each "
             "buildable as-is. Output ONLY the JSON object.\n\n" + ctx)
     try:
-        raw = review_agent._claude(key, _nova_system(), user, max_tokens=4000,
-                                   model=review_agent.SMART_MODEL, effort="low")
+        raw = daycare_llm.draft(_nova_system(), user, max_tokens=4000,
+                                model=review_agent.SMART_MODEL, effort="low", bot="ads", key=key)
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": f"Nova couldn't reach her brain: {e}"}
 

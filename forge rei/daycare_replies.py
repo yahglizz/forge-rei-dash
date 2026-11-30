@@ -539,7 +539,7 @@ def draft_reply(contact, ev, now, key=None):
     if key is None:
         import daycare_director
         key = daycare_director._solomon_key()
-    if not key:
+    if not key and daycare_llm.claude_needed():
         raise RuntimeError("no Anthropic key for Solomon (SOLOMON_ANTHROPIC_API_KEY / ANTHROPIC_API_KEY)")
     raw = daycare_llm.draft(_system(), _prompt(contact, ev, now), max_tokens=700, model=MODEL, key=key)
     import grok_actions
@@ -649,7 +649,7 @@ def run_once(client, now=None, drafter=None):
             st.update(lastRunAt=int(now * 1000), error=err)
             _save(st)
         return {"ok": False, "error": err}
-    if drafter is draft_reply and review_agent.ai_blocked():
+    if drafter is draft_reply and daycare_llm.claude_needed() and review_agent.ai_blocked():
         # AI circuit open (credits/auth out): skip the whole sweep — no GHL reads, no doomed
         # Sonnet calls. Not a lane failure (heartbeat stays green); the state says why. A probe
         # slot reopens every FORGE_AI_PROBE_SEC and the next sweep then tries for real.

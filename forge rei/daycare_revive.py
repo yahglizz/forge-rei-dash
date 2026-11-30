@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 import daycare_ghl
+import daycare_llm
 import daycare_leads
 import daycare_replies
 import forge_atomic
@@ -45,8 +46,6 @@ GAP_DAYS = 14               # between attempts on one contact
 MAX_ATTEMPTS = 2            # a third nudge is pestering, not reviving
 MAX_PENDING = 5             # owner's queue never floods
 PER_SWEEP = 3               # drafts (and GET bursts) per sweep
-STOP_LINE = "Reply STOP to opt out."
-
 _TASK = (
     "TASK — REVIVE. This family has gone quiet. Write ONE short text that re-opens the "
     "conversation. {why}\n"
@@ -54,7 +53,7 @@ _TASK = (
     "are they still looking for childcare. Use 'first come, first served' / 'top of the "
     "list' as the only urgency. NEVER state or imply an open seat, a start date, a rate, a "
     "deadline or an offer the fact sheet / daycare-context.md does not give as live with its "
-    "expiry. No emoji, no phone number. End with exactly: " + STOP_LINE + "\n"
+    "expiry. No emoji, no phone number.\n"
     'Return JSON only: {{"action":"draft","category":"revive","draft":"...","why":"...","unknowns":[]}}')
 
 
@@ -127,7 +126,7 @@ def template(contact, ev, now):
     else:
         body = (f"{hi} {who}, just checking back in to see if youre still looking for "
                 f"childcare{for_kid}, {keep}")
-    return {"action": "draft", "category": "revive", "draft": f"{body}. {STOP_LINE}",
+    return {"action": "draft", "category": "revive", "draft": f"{body}.",
             "why": "template — AI unavailable", "unknowns": [], "model": "template"}
 
 
@@ -136,20 +135,18 @@ def draft_revive(contact, ev, now, key=None):
     if key is None:
         import daycare_director
         key = daycare_director._solomon_key()
-    if not key:
+    if not key and daycare_llm.claude_needed():
         raise RuntimeError("no Anthropic key for Solomon")
     base = daycare_replies._prompt(contact, ev, now).split("\n\nReturn the JSON")[0]
     waiting = bool(ev and ev[-1]["dir"] == "inbound")
     why = ("The parent's last text was never answered." if waiting
            else "We texted last and they have not replied.")
-    out = daycare_replies._parse(review_agent._claude(
-        key, daycare_replies._system(), base + "\n\n" + _TASK.format(why=why),
-        max_tokens=500, model=daycare_replies.MODEL))
+    out = daycare_replies._parse(daycare_llm.draft(
+        daycare_replies._system(), base + "\n\n" + _TASK.format(why=why),
+        max_tokens=500, model=daycare_replies.MODEL, bot="revive", key=key))
     text = str(out.get("draft") or "").strip()
     if not text:
         raise ValueError("empty revive draft")
-    if STOP_LINE.lower() not in text.lower():
-        text = f"{text} {STOP_LINE}"
     return {"action": "draft", "category": "revive", "draft": text,
             "why": str(out.get("why") or "")[:300],
             "unknowns": [str(u)[:160] for u in (out.get("unknowns") or [])][:6],
@@ -188,7 +185,7 @@ def run_once(client, now=None, drafter=None):
     room = MAX_PENDING - sum(1 for d in drafts.values() if d.get("revive") and d.get("status") == "pending")
     if room <= 0:
         return {"ok": True, "drafted": 0, "skipped": "queue_full"}
-    ai_down = review_agent.ai_blocked()
+    ai_down = daycare_llm.claude_needed() and review_agent.ai_blocked()
     st = _load()
     cands = pick(daycare_leads.apply_stages(daycare_leads._load().get("leads")), drafts, st, now, ai_down)
     made, names = 0, []

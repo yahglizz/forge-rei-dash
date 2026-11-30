@@ -37,6 +37,7 @@ def run(base: str, *, get=urlopen, shadow_file=SHADOW_FILE, bots_file=BOTS_FILE)
         failed |= not _ok("status JSON", False, type(exc).__name__)
         status = {}
 
+    claude_unused = status.get("fallback") == "none" or ("claude" in status and status["claude"] is None)
     checks = (
         ("Grok", isinstance(status.get("grok"), dict) and status["grok"].get("ok") is True),
         ("Stripe ATOB", isinstance(status.get("stripe"), dict) and status["stripe"].get("atob") is True),
@@ -46,6 +47,9 @@ def run(base: str, *, get=urlopen, shadow_file=SHADOW_FILE, bots_file=BOTS_FILE)
         ("Claude", status.get("claude") is True),
     )
     for name, passed in checks:
+        if name == "Claude" and claude_unused:
+            print("WARN Claude: not used (fallback none)")
+            continue
         if passed is None:   # status says null = not checked, not broken
             print(f"WARN {name}: not checked")
             continue
@@ -85,7 +89,8 @@ def run(base: str, *, get=urlopen, shadow_file=SHADOW_FILE, bots_file=BOTS_FILE)
     except Exception as exc:  # noqa: BLE001
         failed |= not _ok("bot config", False, type(exc).__name__)
 
-    print("Kill test (instructions only): log Grok out; expect Claude draft and one Slack alert.")
+    expected = "paused replies" if claude_unused else "Claude draft"
+    print(f"Kill test (instructions only): log Grok out; expect {expected} and one Slack alert.")
     return 1 if failed else 0
 
 

@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import types
+from unittest import mock
 
 os.environ["FORGE_SLACK"] = "0"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -69,14 +70,16 @@ print("ok   shared AMT/ATOB key detected, one read call, reported in detail")
 fresh()
 fake = types.ModuleType("daycare_llm")
 fake.mode = lambda: "shadow"
+fake.fallback_on = lambda: True
 grok = {"ok": False, "detail": "parents: host unreachable; owner: logged out; staff: ok",
         "bots": {"parents": False, "owner": False, "staff": True}}
 fake.health = lambda: {"mode": "shadow", "grok": grok,
-                       "claude": True, "fallbacks_24h": 2}
+                       "claude": True, "fallback": "claude" if fake.fallback_on() else "none", "fallbacks_24h": 2}
 fake.on_fallback = None
 sys.modules["daycare_llm"] = fake
 s = g.status(None, fresh=True)
 assert s["mode"] == "shadow" and s["grok"] == grok and s["fallbacks24h"] == 2, s
+assert s["fallback"] == "claude", s
 assert s["ghl"] is None, "no GHL client -> null"
 assert KEY_A not in json.dumps(s) and KEY_B not in json.dumps(s)
 assert g.status() is s, "second call inside 30 s is served from cache"
@@ -94,6 +97,23 @@ assert sent[0][1] == "Grok bot down, Claude took over: session expired. Needs yo
 g._ALERT["at"] -= g.ALERT_EVERY + 1
 fake.on_fallback({"reason": "GrokHostUnreachable: grok host unreachable"})
 assert sent[1:] == [("daycare", "Grok host down. Claude took over. Check the Grok browser host.")], sent
+
+fresh()
+fake.mode = lambda: "grok"
+fake.fallback_on = lambda: False
+with mock.patch.object(g, "_claude", return_value=True) as claude:
+    s = g.status(fresh=True)
+    assert s["fallback"] == "none" and s["claude"] is None, s
+    claude.assert_not_called()
+assert fake.on_fallback("NoFallback: GrokLoggedOut: login wall") is True
+assert fake.on_fallback("NoFallback: TimeoutError: slow") is False
+assert sent[2:] == [("daycare",
+    "Grok down, no Claude backup. Replies are paused. Needs you: log Grok back in or check the Grok host.")], sent
+g._ALERT["at"] -= g.ALERT_EVERY + 1
+assert fake.on_fallback("NoFallback: GrokHostUnreachable: grok host unreachable") is True
+assert sent[3:] == [("daycare", "Grok host down. Replies are paused. Check the Grok browser host.")], sent
+print("ok   no-fallback status skips Claude; login and host outages still dedupe")
+
 telegram_io.send_biz = boom
 g._ALERT["at"] = 0.0
 assert g._on_fallback("x") is False          # send failure swallowed

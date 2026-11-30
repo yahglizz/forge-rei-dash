@@ -57,6 +57,7 @@ import forge_atomic
 import forge_heartbeat
 import forge_ops
 import review_agent
+import daycare_llm
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / "marcus_state" / "solomon.json"
@@ -757,7 +758,7 @@ class SolomonEngine:
         bus for role agents; the human executes any outward action.
         """
         key = _solomon_key()
-        if not key:
+        if not key and daycare_llm.claude_needed():
             return {"ok": False, "error": "no anthropic key"}
 
         import daycare_context
@@ -889,7 +890,7 @@ class SolomonEngine:
             + "\n\nProduce the growth brief now."
         )
         try:
-            raw = _strip_fences(review_agent._claude(key, system, user, max_tokens=BRIEF_MAX_TOKENS, effort="medium", model=review_agent.SMART_MODEL))
+            raw = _strip_fences(daycare_llm.draft(system, user, max_tokens=BRIEF_MAX_TOKENS, effort="medium", model=review_agent.SMART_MODEL, bot="brief", key=key))
             parsed = json.loads(raw)
         except Exception as e:  # noqa: BLE001
             self.last_error = f"brief: {e}"
@@ -985,7 +986,7 @@ class SolomonEngine:
         his operating playbook into the brain (Skills/solomon-playbook.md, git-committed).
         Next brief reloads it — closed adaptive loop."""
         key = _solomon_key()
-        if not key:
+        if not key and daycare_llm.claude_needed():
             return {"error": "no anthropic key"}
         with self.lock:
             recent = [a for a in self.activity if a.get("kind") == "brief"][-8:]
@@ -1041,8 +1042,8 @@ class SolomonEngine:
         except Exception:
             pass
         try:
-            new_md = review_agent._claude(key, system, user, max_tokens=2400, effort="medium",
-                                          model=review_agent.SMART_MODEL)
+            new_md = daycare_llm.draft(system, user, max_tokens=2400, effort="medium",
+                                       model=review_agent.SMART_MODEL, bot="brief", key=key)
         except Exception as e:  # noqa: BLE001
             return {"error": f"claude: {e}"}
         if not new_md or len(new_md) < 200:
@@ -1213,7 +1214,7 @@ class SolomonEngine:
                 key = _solomon_key()
                 # Due a fresh autonomous brief? Build one under an auto-admin session.
                 now = int(time.time() * 1000)
-                if SCHEDULED_BRIEF and self._brief_due(now) and key:
+                if SCHEDULED_BRIEF and self._brief_due(now) and (key or not daycare_llm.claude_needed()):
                     attempted = True
                     session = None
                     try:

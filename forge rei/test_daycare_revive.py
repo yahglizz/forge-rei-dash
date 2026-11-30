@@ -56,7 +56,7 @@ def test_template_invents_nothing():
     for ev, tell in ((sat, "dropped the ball"), (quiet, "checking back in")):
         t = rv.template(contact, ev, NOW)
         d = t["draft"]
-        assert tell in d and "A Mother's Touch" in d and d.endswith(rv.STOP_LINE), d
+        assert tell in d and "A Mother's Touch" in d and "STOP" not in d, d
         assert dr.flags(d) == [], dr.flags(d)                   # no $, phone, emoji, length
         assert not any(w in d.lower() for w in ("opening", "seat", "spot available", "$", "free")), d
 
@@ -108,13 +108,13 @@ def test_run_and_gates():
     cl.msgs.append(m(3, "outbound", "hey sorry about that", 0.01))
     out = dr.approve(cl, "c1", now=NOW)
     assert not out["ok"] and cl.sent == [], out
-    # clean thread -> exactly one send, STOP line included
+    # clean thread -> exactly one send, no STOP line
     dr.STATE = tmp / "replies2.json"
     rv.STATE = tmp / "revive2.json"
     cl.msgs = [m(1, "outbound", "hi", 13), m(2, "inbound", "are you open?", 12)]
     assert rv.run_once(cl, now=NOW)["drafted"] == 1
     assert dr.approve(cl, "c1", now=NOW)["ok"] and len(cl.sent) == 1
-    assert rv.STOP_LINE in cl.sent[0]["message"], cl.sent[0]
+    assert "STOP" not in cl.sent[0]["message"], cl.sent[0]
     # a parent who opted out in the thread is never drafted
     dr.STATE, rv.STATE = tmp / "r3.json", tmp / "v3.json"
     cl.msgs = [m(1, "outbound", "hi", 13), m(2, "inbound", "STOP", 12)]

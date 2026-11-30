@@ -5,7 +5,7 @@ returns a secret: only booleans, short detail strings and an ISO timestamp. Prob
 (Stripe GET /balance, one GHL contacts read, in-memory/on-disk presence checks). daycare_llm is
 imported lazily, so this works before and after that module lands.
 
-install_alert_hook() makes a Grok -> Claude fallback post ONE line an hour to the daycare chat.
+install_alert_hook() makes a Grok outage post at most one line an hour to the daycare chat.
 """
 from __future__ import annotations
 
@@ -115,6 +115,7 @@ def status(ghl_client=None, fresh: bool = False) -> dict:
             return _CACHE["val"]
     h = _health()
     m = _llm()
+    fallback = h.get("fallback", "claude")
     out = {
         "mode": _try(lambda: str(m.mode()), "unknown") if m else "not installed",
         "grok": h.get("grok") or {"ok": False, "detail": _NO_LLM},
@@ -123,7 +124,8 @@ def status(ghl_client=None, fresh: bool = False) -> dict:
         "supabase": _try(_supabase),
         "slack": _try(_slack),
         "brain": _try(_brain),
-        "claude": _try(_claude),
+        "claude": None if fallback == "none" else _try(_claude),
+        "fallback": fallback,
         "fallbacks24h": h.get("fallbacks_24h"),
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -143,7 +145,11 @@ def _on_fallback(reason="", *_a, **_k):
         if isinstance(reason, dict):   # hook arg shape is not pinned: accept a string or an event dict
             reason = reason.get("reason") or reason.get("detail") or reason.get("error")
         text = " ".join(str(reason or "unknown").split())[:160]
-        if text.startswith("GrokHostUnreachable:"):
+        host_down = text.removeprefix("NoFallback: ").startswith("GrokHostUnreachable:")
+        if not _try(lambda: _llm().fallback_on(), True):
+            message = ("Grok host down. Replies are paused. Check the Grok browser host." if host_down else
+                       "Grok down, no Claude backup. Replies are paused. Needs you: log Grok back in or check the Grok host.")
+        elif host_down:
             message = "Grok host down. Claude took over. Check the Grok browser host."
         else:
             message = f"Grok bot down, Claude took over: {text}. Needs you: log Grok back in."

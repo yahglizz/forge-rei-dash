@@ -55,6 +55,12 @@ with tempfile.TemporaryDirectory() as temp:
     assert "private parent text" not in output
     print("ok healthy status, private text hidden, shadow counts and lengths reported")
 
+    for status in (dict(healthy, claude=None), dict(healthy, fallback="none", claude=False)):
+        code, output = capture(status, shadow, bots)
+        assert code == 0 and "WARN Claude: not used (fallback none)" in output, output
+        assert "expect paused replies" in output, output
+    print("ok Claude unused warns and passes for null and fallback none")
+
     broken = dict(healthy, ghl=False, grok={"ok": False})
     bots.write_text("{}")
     code, output = capture(broken, shadow, bots)

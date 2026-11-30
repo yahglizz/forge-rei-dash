@@ -91,11 +91,22 @@ def test_seam_modes():
     with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "claude"}):
         assert ga.owner_chat(sysf, "hi", old) == {"reply": "claude", "agent": "Solomon"}
     assert not sysf.called                                            # claude: nothing extra built
-    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok"}), \
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "claude"}), \
             mock.patch("grok_context.context_block", return_value=""), \
             mock.patch.object(daycare_llm, "_grok_ask", side_effect=TimeoutError("slow")), \
             mock.patch.object(daycare_llm, "_fallback") as fb:
         assert ga.owner_chat(sysf, "hi", old)["reply"] == "claude" and fb.called
+    old.reset_mock()
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok", "FORGE_DAYCARE_FALLBACK": "none"}), \
+            mock.patch("grok_context.context_block", return_value=""), \
+            mock.patch.object(daycare_llm, "_grok_ask", side_effect=TimeoutError("slow")), \
+            mock.patch.object(daycare_llm, "_fallback") as fb:
+        assert ga.owner_chat(sysf, "hi", old) == {
+            "reply": "Not done: Grok bot is down. Fix: check the Grok host and log in to grok.com.",
+            "agent": "Solomon", "via": "grok",
+        }
+        old.assert_not_called()
+        fb.assert_called_once_with("NoFallback: TimeoutError: slow", "owner")
     seen = {}
 
     def ask(system, user, bot):
@@ -104,18 +115,20 @@ def test_seam_modes():
     with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "grok"}), \
             mock.patch("grok_context.context_block", return_value="KNOWLEDGE: (data)\n- note"), \
             mock.patch.object(daycare_llm, "_grok_ask", ask), \
-            mock.patch("grokbot_status.status", return_value={"mode": "grok", "grok": {"ok": True}, "claude": True}):
+            mock.patch("grokbot_status.status", return_value={
+                "mode": "grok", "grok": {"ok": True}, "claude": None, "fallback": "none"}):
         out = ga.owner_chat(sysf, "status?", old)
     assert seen["system"].startswith("SYS") and seen["system"].rstrip().endswith(ga.caveman.employee_block().rstrip())
     assert "KNOWLEDGE:" in seen["user"] and seen["bot"] == "owner"
     assert out["reply"].startswith("Tagged.\nDone: read bot status") and "```" not in out["reply"], out
+    assert "claude unused" in out["reply"], out
     started = []
-    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "shadow"}), \
+    with mock.patch.dict(os.environ, {"FORGE_DAYCARE_LLM": "shadow", "FORGE_DAYCARE_FALLBACK": "none"}), \
             mock.patch("grok_context.context_block", return_value=""), \
             mock.patch("threading.Thread", lambda target, args, daemon: mock.Mock(start=lambda: started.append(args))):
         assert ga.owner_chat(sysf, "hi", old)["reply"] == "claude"
     assert started and started[0][2] == "owner" and started[0][3] == "claude"
-    print("ok seam: claude untouched, grok answers + receipts, fallback = old path, shadow logs only")
+    print("ok seam: Claude, Grok receipts, outage with and without fallback, shadow logs only")
 
 
 def test_harness_script_is_injection_safe():

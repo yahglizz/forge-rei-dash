@@ -24,6 +24,11 @@ xvfb or browser-harness installed there.
 6. Only after the owner OKs the shadow compare: `FORGE_DAYCARE_LLM=grok`.
 Kill switch: `FORGE_DAYCARE_LLM=claude` (default).
 
+## Grok-only (owner decision 2026-11-30: no more Anthropic credits)
+On the box set `FORGE_DAYCARE_LLM=grok` and `FORGE_DAYCARE_FALLBACK=none` (after shadow looks good). Then no Anthropic key or credit is
+needed for Replies, Revive, Brief, Ads or Solomon's chat. When Grok is down nothing is drafted: one alert an hour to the daycare chat
+(`Grok down, no Claude backup. Replies are paused.`), and the owner replies by hand. Wholesale, agency and other agents still need Claude.
+
 ## Logins by bot (security rule, 2026-11-30)
 A Grok bot reads text and has a computer. Parent texts are untrusted: a parent could write instructions meant for the bot.
 - **ATOB Parents, Payments, Revive, Brief, Ads** read parent- or family-derived text. Their computers get **no logins**: no Stripe,
