@@ -1,17 +1,24 @@
 # Grokbot checkpoint
 
-Updated 2026-11-30 by Codex. Run 2 worktree: `codex/grokbot-next2`. Production baseline: `46e87d4`.
+Updated 2026-11-30 by Codex. Run 2 worktree: `codex/grokbot-next2`. Deployed: `b62898b`. Prior release: `46e87d4`.
 
 ## Next step
 
-Push reviewed T1–T10 to `main` through the box autopull path. Verify the deployed SHA and health before sending the Slack smoke test.
+Owner reviews the short-versus-long comparison below before deciding whether to enable `FORGE_GROK_LANE_PACK`.
 
 ## State
 
 - **Run 2 reviewed and tested locally.** T7 adds goals and connector rules to all generated prompts. T8 puts the strict connector rule on every request except an opted-in, clean first Owner Desk round. T9 corrects the runbook and desk card on shared access. T10 limits connector permission to clean first rounds. Review extended that guard to the long fallback prompt and to already-tainted Office tasks.
 - **T1–T6 are in the branch.** Family timeline for one resolved family, conditional Owner Desk connector wording, optional short reply packs for Parents and Payments, dropped-write note, health from recent failures and doc updates.
 - **Production baseline verified before this run.** Box deployed `46e87d4`; service and autopull active; Slack connected; Telegram configured. Previous Slack smoke test returned the enrollment stage counts via `api_get`. Grok host is the dedicated Mac Chrome and reverse tunnel.
-- **Live checks pending.** Slack goals and connector policy, all six rows on Solomon’s Grokbot desk, Telegram owner chat, and short-versus-long Parents and Payments drafts on synthetic inputs.
+- **Deploy verified.** GitHub and the box report `b62898b`. Service active, `/api/health` OK, Slack connected, Telegram configured. Fleet health still reports the pre-existing Anthropic credit outage. Grok runs with no Claude fallback. Both Grok feature flags are off.
+- **Slack passed.** Solomon answered `Grok smoke GBD2` in `#forge-daycare` with enrollment goals, draft approval, payment privacy, FORGE read routes and no native connectors on that turn. The live API recorded a successful Owner Desk ask.
+- **Desk rendered in Chrome.** Daycare → Agents → Solomon → Console showed all six bots and the shared-account connector prompt policy.
+- **Telegram passed.** The owner signed in to Telegram Web. Solomon answered `Telegram smoke GBD2` in Daycare, naming enrollment growth and the owner tap for parent texts, pay links, pipeline moves, spending and deletions.
+- **Live draft comparison complete.** Synthetic 921 tour and tuition-payment questions went through the deployed drafter with process-local flags. No parent messages were sent.
+  - Tour: both drafts used the correct site, included the virtual tour and asked for a preferred time. Long 72.7 s. Short 21.0 s on the third attempt after an editor error and a missing-composer error. The successful retry used a separate harness daemon.
+  - Payment: both drafts acknowledged the question and kept payment status and amounts out. Long 144.3 s. Short 21.9 s. All four successful drafts had no validator flags.
+  - These are single successful samples per case and version. This comparison does not establish production latency or browser reliability. The lane pack remains off.
 
 ## Owner decisions
 
@@ -29,7 +36,7 @@ done
 python3 build_grok_pack.py --check && node deploy/valjsx.js daycare_director.jsx && git diff --check
 ```
 
-After deploy, confirm `/opt/forge/.deployed_sha`, `forge-reios` and `/api/health`. Wait for Slack to reconnect and then post one read-only test in `#forge-daycare`. On the dashboard go to Daycare → Agents → Solomon. Test the daycare Telegram owner chat with one read-only question. Run both prompt versions using the actual drafter with synthetic messages and process-local flags.
+After deploy, confirm `/opt/forge/.deployed_sha`, `forge-reios` and `/api/health`. Wait for Slack to reconnect and then post one read-only test in `#forge-daycare`. On the dashboard go to Daycare → Agents → Solomon → Console. Test the daycare Telegram owner chat with one read-only question. Run both prompt versions using the actual drafter with synthetic messages and process-local flags.
 
 ## Gotchas
 - Tests are standalone scripts (`python3 test_x.py`), no pytest. Run from `forge rei/`. Chain commands with `&&`; a failing test followed by `;` still lets a commit through.
