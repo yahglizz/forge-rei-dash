@@ -107,6 +107,39 @@ def _claude():
     return bool(forge_heartbeat.ai_health().get("ok"))
 
 
+# The six grok.com bots. Connectors (apps linked in grok.com) are an account setting we cannot read from the box:
+# FORGE_GROK_CONNECTORS (comma list, set by whoever turns them on) is shown for Owner Desk only. The five bots that
+# read parent text must have none, so the dashboard says so instead of guessing.
+ROSTER = (("parents", "ATOB Parents", "drafts parent replies"), ("payments", "ATOB Payments", "drafts money-topic replies"),
+          ("revive", "ATOB Revive", "drafts cold-lead check-ins"), ("brief", "ATOB Brief", "writes the growth brief"),
+          ("ads", "ATOB Ads", "judges and proposes ads"), ("owner", "ATOB Owner Desk", "your chat: reads, tags, drafts"))
+
+
+def _bots(m, grok_bots):
+    import os
+    last = _try(lambda: m.last(), {}) if m else {}
+    out = []
+    for key, name, job in ROSTER:
+        l = last.get(key) or {}
+        if key == "owner":
+            raw = os.environ.get("FORGE_GROK_CONNECTORS", "").strip()
+            tools = [c.strip() for c in raw.split(",") if c.strip()] or ["none confirmed"]
+        else:
+            tools = []
+        out.append({"id": key, "name": name, "job": job, "tools": tools,
+                    "toolsPolicy": "owner chat only" if key == "owner" else "none, by design (reads parent text)",
+                    "probe": (grok_bots or {}).get(key), "lastAt": l.get("t"), "lastOk": l.get("ok"), "lastErr": l.get("err") or ""})
+    return out
+
+
+def _last_action():
+    try:
+        import grok_actions
+        return grok_actions.last_action()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def status(ghl_client=None, fresh: bool = False) -> dict:
     """Aggregated status. `ghl_client` = the daycare GHLClient (the route passes it); None -> ghl null."""
     now = time.time()
@@ -127,6 +160,8 @@ def status(ghl_client=None, fresh: bool = False) -> dict:
         "claude": None if fallback == "none" else _try(_claude),
         "fallback": fallback,
         "fallbacks24h": h.get("fallbacks_24h"),
+        "bots": _try(lambda: _bots(m, (h.get("grok") or {}).get("bots")), []),
+        "lastAction": _last_action(),
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     with _LOCK:

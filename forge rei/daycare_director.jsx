@@ -2,7 +2,7 @@
 // Reads the whole center + the business brief, produces a prioritized operating
 // brief, owns enrollment, and delegates to role sub-agents via the agent bus.
 // Read-only + propose/delegate — every outward action stays owner-approved.
-const { useState: useStateDdr } = React;
+const { useState: useStateDdr, useEffect: useEffectDdr } = React;
 
 function DdrChip({ ok, label }) {
   return <span className={"dc-live " + (ok ? "" : "dc-mock")} style={ok ? null : { color: "#F4B860", borderColor: "rgba(244,184,96,.4)" }}>
@@ -22,6 +22,42 @@ function DdrList({ title, items, icon }) {
   return <div className="card card-pad dc-panel">
     <div className="dc-panel-head"><div><div className="card-title">{title}</div></div><b>{items.length}</b></div>
     <div className="dc-alert-list">{items.map((t, i) => <div key={i}><span className="dc-severity info" /><div><b style={{ fontWeight: 500 }}>{typeof t === "string" ? t : (t.task || JSON.stringify(t))}</b></div></div>)}</div>
+  </div>;
+}
+
+// Grokbot desk: the six grok.com bots, who is up, what each can touch, last use, last action. GET /api/grokbot/status (read-only).
+function DdrGrokDesk() {
+  const [gb, setGb] = useStateDdr(null);
+  useEffectDdr(() => {
+    let on = true;
+    const load = () => window.apiGet("/api/grokbot/status").then((d) => { if (on) setGb(d); }).catch(() => {});
+    load();
+    const t = setInterval(load, 30000);
+    return () => { on = false; clearInterval(t); };
+  }, []);
+  if (!gb) return null;
+  const ago = (t) => (t ? Math.max(1, Math.round((Date.now() / 1000 - t) / 60)) + " min ago" : "not used yet");
+  const bots = gb.bots || [];
+  const la = gb.lastAction;
+  return <div className="card card-pad dc-panel" data-grokbot-desk="" style={{ marginBottom: 14 }}>
+    <div className="dc-panel-head">
+      <div><div className="card-title">Grokbot desk</div><div className="faint">mode {gb.mode} · {gb.fallback === "none" ? "no Claude backup" : "Claude backup on"} · drafts only, you tap every send</div></div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <DdrChip ok={!!(gb.grok && gb.grok.ok)} label="Grok" />
+        <DdrChip ok={!!(gb.stripe && gb.stripe.atob)} label="Stripe" />
+        <DdrChip ok={!!gb.ghl} label="GHL" />
+        <DdrChip ok={!!gb.slack} label="Slack" />
+        <DdrChip ok={!!gb.brain} label="Brain" />
+      </div>
+    </div>
+    <div className="dc-alert-list">{bots.map((b) => <div key={b.id}>
+      <span className="dc-severity" style={{ background: b.lastOk === false ? "#EF4444" : b.lastOk ? "#22C55E" : "#64748B" }} />
+      <div>
+        <b style={{ fontWeight: 500 }}>{b.name}</b> <span className="faint">· {b.job}</span>
+        <div className="faint">Tools: {b.tools && b.tools.length ? b.tools.join(", ") : b.toolsPolicy} · {ago(b.lastAt)}{b.lastOk === false && b.lastErr ? " · " + b.lastErr : ""}</div>
+      </div>
+    </div>)}</div>
+    {la && <div className="faint" style={{ marginTop: 8 }}>Last action {ago(la.t)}: {la.actions} · {la.receipt}</div>}
   </div>;
 }
 
@@ -66,8 +102,10 @@ function DaycareDirector() {
       </div>
     </div>
 
+    <DdrGrokDesk />
+
     <div className="dc-kpi-grid">
-      <window.DcxKpi label="Scoring" value={data.aiReady ? "Claude" : "no key"} sub={data.aiReady ? "live model" : "add a key"} icon="Bot" color={data.aiReady ? "#22C55E" : "#F4B860"} />
+      <window.DcxKpi label="Scoring" value={data.aiReady ? "Claude" : "Grok"} sub={data.aiReady ? "live model" : "see Grokbot desk"} icon="Bot" color={data.aiReady ? "#22C55E" : "#38BDF8"} />
       <window.DcxKpi label="Playbook" value={data.skillsLoaded ? "Loaded" : "—"} sub="from the brain" icon="Brain" color="#8B5CF6" />
       <window.DcxKpi label="Self-improved" value={learn.learnCount || 0} sub={"×  · " + (brief ? (brief.priorities || []).length + " priorities" : "no brief yet")} icon="Trend" color="#38BDF8" />
       <window.DcxKpi label="Last brief" value={data.briefCount || 0} sub={briefAgo} icon="Doc" />

@@ -75,6 +75,13 @@ def test_run_tiers():
         assert not ga.interactive()
     finally:
         dash_live._TL.c = None
+    ga._LAST_ACTION.clear()
+    with mock.patch("agent_bus.send") as bus:
+        ga.run([{"do": "read_status", "args": {}}], source="owner_chat", tainted=False)
+        assert bus.call_count == 1 and ga.last_action()["actions"] == "read_status"
+        bus.reset_mock()
+        ga.run([{"do": "read_status", "args": {}}], source="owner_chat", tainted=True)
+        assert not bus.called                                       # tainted turn: dashboard only, no bus post
     print("ok run: draft = tap card, tag via dispatcher, unknown workflow refused, taint + consult refuse")
 
 
@@ -184,6 +191,8 @@ def test_read_loop():
             mock.patch.object(dash_live, "run_tool", lambda *a: {"p": []}):
         ga.owner_chat(sysf, "who", old)
     assert len(n) == ga.MAX_ROUNDS, n
+    sq = ga._squeeze({"a": None, "b": "", "c": [{"x": 1, "y": None}], "d": "z" * 500, "e": 0})
+    assert sq == {"c": [{"x": 1}], "d": "z" * 100, "e": 0}, sq
     print("ok read loop: read runs, result fed back, bounded rounds")
 
 

@@ -83,7 +83,18 @@ assert s["fallback"] == "claude", s
 assert s["ghl"] is None, "no GHL client -> null"
 assert KEY_A not in json.dumps(s) and KEY_B not in json.dumps(s)
 assert g.status() is s, "second call inside 30 s is served from cache"
-print("ok   passes daycare_llm health through; cached 30 s; no secrets")
+# per-bot roster for the dashboard card: six bots, tools only ever on Owner Desk, last use from daycare_llm.last()
+fake.last = lambda: {"parents": {"t": 1000.0, "ok": True, "err": ""}, "owner": {"t": 2000.0, "ok": False, "err": "TimeoutError: slow"}}
+os.environ["FORGE_GROK_CONNECTORS"] = "Slack, Stripe"
+s = g.status(None, fresh=True)
+by = {b["id"]: b for b in s["bots"]}
+assert list(by) == ["parents", "payments", "revive", "brief", "ads", "owner"], list(by)
+assert by["owner"]["tools"] == ["Slack", "Stripe"] and all(by[k]["tools"] == [] for k in by if k != "owner"), by
+assert by["parents"]["lastOk"] is True and by["owner"]["lastOk"] is False and by["payments"]["lastAt"] is None
+assert by["owner"]["lastErr"].startswith("TimeoutError") and by["parents"]["toolsPolicy"].startswith("none")
+del os.environ["FORGE_GROK_CONNECTORS"]
+assert {b["id"]: b for b in g.status(None, fresh=True)["bots"]}["owner"]["tools"] == ["none confirmed"]
+print("ok   passes daycare_llm health through; cached 30 s; no secrets; six-bot roster with tools only on Owner Desk")
 
 # 5. alert hook: installs, posts once, dedupes within the hour, never raises
 fresh()

@@ -38,7 +38,7 @@ READS = ("api_get", "find_people", "route_help")
 NAMES = WRITES + READS
 MAX_ACTIONS = 3
 MAX_ROUNDS = 3                      # ask, read, ask again, read, final answer
-READ_CAP = 3500                     # chars of one read result handed back to the bot
+READ_CAP = 9000                     # chars of one read result handed back to the bot (after _squeeze)
 # Named engine runs the dashboard chat already runs on its AUTO tier. n8n workflows are NOT here:
 # the gateway is n8n -> box only; the box has no "start an n8n workflow" door to reuse.
 WORKFLOWS = {"replies": "/api/daycare/replies/run", "board": "/api/daycare/board/run"}
@@ -90,6 +90,28 @@ def parse(text):
         acts.append(a)
     clean = re.sub(r"\n{3,}", "\n\n", text).strip()
     return clean, acts[:MAX_ACTIONS]
+
+
+_LAST_ACTION = {}
+
+
+def last_action():
+    return dict(_LAST_ACTION) or None
+
+
+def _record(actions, receipts, tainted):
+    """Show the bot's work on the dashboard and the agent bus: action names + the receipt's first line, no family text."""
+    import time
+    names = ", ".join(str(a.get("do")) for a in actions)
+    first = " | ".join(r.splitlines()[0] for r in receipts if r)[:200]
+    _LAST_ACTION.update(t=time.time(), actions=names, receipt=first)
+    if tainted:          # same rule as bus_note: no bus post while outside text is in the turn
+        return
+    try:
+        import agent_bus
+        agent_bus.send("solomon", "all", "note", f"Owner Desk ran {names}: {first}"[:300])
+    except Exception:  # noqa: BLE001 - the bus is a mirror, never a gate
+        pass
 
 
 def _s(v, n):
@@ -198,6 +220,7 @@ def run(actions, *, source, tainted=False):
                 out.append(_one(a, tainted))
             except Exception as e:  # noqa: BLE001 - one action never kills the reply
                 out.append(caveman.receipt(failed=f"{a.get('do')}: {type(e).__name__}"))
+        _record(actions[:MAX_ACTIONS], out, tainted)
         return out
     finally:
         if own:
@@ -239,6 +262,16 @@ def _prompt(system_fn, message, history_text, contact_id):
     return system, user, bool(ctx) or bool((history_text or "").strip())
 
 
+def _squeeze(v, depth=0):
+    """Drop empty fields and clip long strings so a big route result fits the cap with every board still in it."""
+    if isinstance(v, dict):
+        out = {k: _squeeze(x, depth + 1) for k, x in v.items()}
+        return {k: x for k, x in out.items() if not (x is None or (isinstance(x, (str, list, dict)) and not x))}
+    if isinstance(v, list):
+        return [_squeeze(x, depth + 1) for x in v]
+    return v[:100] if isinstance(v, str) else v
+
+
 def _read(a):
     """Run one read action through dash_live; -> one capped line of data for the next Grok round."""
     import dash_live
@@ -250,7 +283,7 @@ def _read(a):
         res = dash_live.run_tool(do, inp, "solomon")
     except Exception as e:  # noqa: BLE001
         res = {"error": type(e).__name__}
-    return f"{do} {inp.get('path') or inp.get('q')}: " + json.dumps(res, default=str, separators=(",", ":"))[:READ_CAP]
+    return f"{do} {inp.get('path') or inp.get('q')}: " + json.dumps(_squeeze(res), default=str, separators=(",", ":"))[:READ_CAP]
 
 
 def _converse(system, user, tainted):

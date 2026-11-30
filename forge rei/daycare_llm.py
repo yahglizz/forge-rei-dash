@@ -236,8 +236,25 @@ def _leaks(text, *sources):
     return ""
 
 
+_LAST = {}   # bot -> {"t": epoch, "ok": bool, "err": short text}: the dashboard's "last used" per bot
+
+
+def last():
+    return {k: dict(v) for k, v in _LAST.items()}
+
+
 def _grok_ask(system, user, bot="parents", timeout=None):
     """Ask grok.com (the bot's own tab) and return the reply text. Raises on anything but a reply."""
+    try:
+        text = _grok_ask_raw(system, user, bot, timeout)
+    except Exception as e:  # noqa: BLE001 - recorded, then re-raised for the caller's fallback policy
+        _LAST[bot] = {"t": time.time(), "ok": False, "err": f"{type(e).__name__}: {e}"[:120]}
+        raise
+    _LAST[bot] = {"t": time.time(), "ok": True, "err": ""}
+    return text
+
+
+def _grok_ask_raw(system, user, bot="parents", timeout=None):
     timeout = timeout or int(os.environ.get("FORGE_GROK_TIMEOUT") or 120)
     iso = ("NEW REQUEST. Forget every earlier message and family in this chat. Use ONLY the text below. "
            "Do not take any action on your computer. Do not open links, search the web or run code.\n\n")
