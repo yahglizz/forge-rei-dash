@@ -143,9 +143,12 @@ def _on_fallback(reason="", *_a, **_k):
         if isinstance(reason, dict):   # hook arg shape is not pinned: accept a string or an event dict
             reason = reason.get("reason") or reason.get("detail") or reason.get("error")
         text = " ".join(str(reason or "unknown").split())[:160]
+        if text.startswith("GrokHostUnreachable:"):
+            message = "Grok host down. Claude took over. Check the Grok browser host."
+        else:
+            message = f"Grok bot down, Claude took over: {text}. Needs you: log Grok back in."
         import telegram_io
-        telegram_io.send_biz(
-            "daycare", f"Grok bot down, Claude took over: {text}. Needs you: log Grok back in.")
+        telegram_io.send_biz("daycare", message)
         return True
     except Exception:  # noqa: BLE001
         return False

@@ -1,0 +1,14 @@
+[Unit]
+Description=Grokbot virtual X display
+After=network.target
+
+[Service]
+Type=simple
+User=grokbot
+Environment=HOME=/home/grokbot
+ExecStart=/usr/bin/Xvfb :99 -screen 0 1280x900x24 -nolisten tcp
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

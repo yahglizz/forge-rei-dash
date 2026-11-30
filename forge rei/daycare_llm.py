@@ -12,7 +12,8 @@ Grok is not an Anthropic call, so it does not go through review_agent's model ga
 still does. One Grok call per bot at a time (per-bot lock), and each bot has its own browser-harness
 daemon (BU_NAME=grok-<bot>) so one bot's tab never clobbers another's.
 
-Public API: mode, draft, chat, health, events, strip_stop, on_fallback, GrokLoggedOut, _grok_ask.
+Public API: mode, draft, chat, health, events, strip_stop, on_fallback, GrokLoggedOut,
+GrokHostUnreachable, _grok_ask.
 """
 from __future__ import annotations
 
@@ -23,7 +24,9 @@ import re
 import subprocess
 import threading
 import time
+from http.client import HTTPException
 from pathlib import Path
+from urllib.request import urlopen
 
 import forge_atomic
 import review_agent
@@ -40,6 +43,10 @@ _PROBE_TTL = 60
 
 class GrokLoggedOut(RuntimeError):
     """grok.com shows a login wall instead of the composer."""
+
+
+class GrokHostUnreachable(RuntimeError):
+    """Chrome's configured CDP endpoint did not answer."""
 
 
 def mode():
@@ -154,8 +161,18 @@ def _lock(bot):
 
 
 def _harness(script, bot, timeout):
+    env = {**os.environ, "BU_NAME": "grok-" + bot}
+    cdp = env.get("FORGE_GROK_CDP_" + bot.upper()) or env.get("BU_CDP_URL")
+    if cdp:
+        env["BU_CDP_URL"] = cdp
+        try:
+            # ponytail: discovery checks host reachability; the page probe checks login.
+            with urlopen(cdp.rstrip("/") + "/json/version", timeout=3):
+                pass
+        except (OSError, HTTPException, ValueError):
+            raise GrokHostUnreachable("grok host unreachable") from None
     r = subprocess.run(["browser-harness"], input=script, text=True, capture_output=True, timeout=timeout,
-                       env={**os.environ, "BU_NAME": "grok-" + bot})
+                       env=env)
     if r.returncode != 0:
         raise RuntimeError("browser-harness exit %s: %s" % (r.returncode, (r.stderr or r.stdout)[-200:]))
     return r.stdout
@@ -279,6 +296,8 @@ def health():
                 if not cached or time.time() - cached[0] > _PROBE_TTL:
                     try:
                         ok, detail = _probe(bot)
+                    except GrokHostUnreachable:
+                        ok, detail = False, "host unreachable"
                     except Exception as e:  # noqa: BLE001
                         ok, detail = False, "%s: %s" % (type(e).__name__, str(e)[:100])
                     _PROBES[bot] = cached = (time.time(), ok, detail)

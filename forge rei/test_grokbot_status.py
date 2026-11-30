@@ -69,12 +69,14 @@ print("ok   shared AMT/ATOB key detected, one read call, reported in detail")
 fresh()
 fake = types.ModuleType("daycare_llm")
 fake.mode = lambda: "shadow"
-fake.health = lambda: {"mode": "shadow", "grok": {"ok": True, "detail": "up", "bots": {"atob": True}},
+grok = {"ok": False, "detail": "parents: host unreachable; owner: logged out; staff: ok",
+        "bots": {"parents": False, "owner": False, "staff": True}}
+fake.health = lambda: {"mode": "shadow", "grok": grok,
                        "claude": True, "fallbacks_24h": 2}
 fake.on_fallback = None
 sys.modules["daycare_llm"] = fake
 s = g.status(None, fresh=True)
-assert s["mode"] == "shadow" and s["grok"]["ok"] is True and s["fallbacks24h"] == 2, s
+assert s["mode"] == "shadow" and s["grok"] == grok and s["fallbacks24h"] == 2, s
 assert s["ghl"] is None, "no GHL client -> null"
 assert KEY_A not in json.dumps(s) and KEY_B not in json.dumps(s)
 assert g.status() is s, "second call inside 30 s is served from cache"
@@ -90,8 +92,8 @@ fake.on_fallback({"reason": "other"})
 assert len(sent) == 1 and sent[0][0] == "daycare", sent
 assert sent[0][1] == "Grok bot down, Claude took over: session expired. Needs you: log Grok back in.", sent
 g._ALERT["at"] -= g.ALERT_EVERY + 1
-fake.on_fallback({"reason": "later"})
-assert len(sent) == 2 and "later" in sent[1][1]
+fake.on_fallback({"reason": "GrokHostUnreachable: grok host unreachable"})
+assert sent[1:] == [("daycare", "Grok host down. Claude took over. Check the Grok browser host.")], sent
 telegram_io.send_biz = boom
 g._ALERT["at"] = 0.0
 assert g._on_fallback("x") is False          # send failure swallowed

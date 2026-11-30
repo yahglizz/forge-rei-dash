@@ -11,7 +11,7 @@ xvfb or browser-harness installed there.
 ## Options (owner picks one)
 | Option | 24/7 | Cost | Notes |
 |---|---|---|---|
-| A. Small dedicated droplet (2 GB+, separate from prod) running Chrome + xvfb + noVNC | yes | a few dollars a month, owner creates it | Isolated from production. Recommended. |
+| A. Small dedicated droplet (2 GB+, separate from prod) running Chrome + xvfb + noVNC | yes | a few dollars a month, owner creates it | Isolated from production. Recommended. [Owner setup kit](../../deploy/grokbot-host/README.md). |
 | B. Browser Use cloud browser (`start_remote_daemon`, needs `BROWSER_USE_API_KEY`) | yes | billed until timeout | No machine to run. Cloud profile keeps the login. |
 | C. The owner's Mac Chrome over Tailscale (`BU_CDP_URL`) | only while the Mac is awake | free | Fine for the shadow test, not for 24/7. |
 

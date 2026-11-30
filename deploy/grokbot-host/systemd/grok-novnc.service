@@ -1,0 +1,15 @@
+[Unit]
+Description=Grokbot localhost-only noVNC
+Requires=grok-xvfb.service
+After=grok-xvfb.service
+
+[Service]
+Type=simple
+User=grokbot
+Environment=DISPLAY=:99
+ExecStart=/bin/bash -lc '/usr/bin/x11vnc -display :99 -forever -shared -localhost -nopw & exec /usr/bin/websockify --web=/usr/share/novnc/ 127.0.0.1:6080 127.0.0.1:5900'
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

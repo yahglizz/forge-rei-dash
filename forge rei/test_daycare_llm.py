@@ -8,6 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 from unittest import mock
+from urllib.error import URLError
 
 os.environ["FORGE_UNDER_TEST"] = "1"
 import daycare_llm as dl
@@ -53,16 +54,23 @@ def t_claude_never_touches_grok():
     calls = []
     with mock.patch.object(review_agent, "_claude", fake_claude(calls)), \
          mock.patch.object(dl, "_grok_ask", side_effect=AssertionError("grok called")), \
+         mock.patch.object(dl, "_probe") as probe, \
+         mock.patch.object(dl, "urlopen") as get, \
          mock.patch.object(dl, "_key", return_value="k"), \
          mock.patch.object(subprocess, "run", side_effect=AssertionError("subprocess called")):
         out = dl.draft("sys", "usr", max_tokens=700, model="claude-sonnet-5-5", key="k")
         assert out == CLAUDE
         assert dl.chat("sys", "usr") == CLAUDE
+        assert dl.health()["grok"]["bots"] == {}
+        probe.assert_not_called()
+        get.assert_not_called()
     # byte-identical call shape to today's daycare_replies call (effort left at _claude's own "low")
     assert calls[0] == ("k", "sys", "usr", {"max_tokens": 700, "model": "claude-sonnet-5-5", "effort": "low"}), calls[0]
 
 
-def t_shadow():
+@mock.patch.object(dl, "_probe", return_value=(True, "ok"))
+@mock.patch.object(dl, "_key", return_value="k")
+def t_shadow(_key, _probe):
     setmode("shadow")
     calls = []
     with tempfile.TemporaryDirectory() as d:
@@ -91,7 +99,9 @@ def t_shadow():
     setmode(None)
 
 
-def t_grok_fallback():
+@mock.patch.object(dl, "_probe", return_value=(True, "ok"))
+@mock.patch.object(dl, "_key", return_value="k")
+def t_grok_fallback(_key, _probe):
     setmode("grok")
     seen = []
     dl.on_fallback = seen.append
@@ -135,6 +145,7 @@ def t_strip_stop():
     assert s("") == "" and s(None) == ""
 
 
+@mock.patch.dict(os.environ, {"FORGE_GROK_CDP_PARENTS": "", "BU_CDP_URL": ""})
 def t_grok_transport():
     ok = "noise\n<<<GROK_REPLY\nhello parent\nsecond line\nGROK_REPLY>>>\n"
     seen = {}
@@ -188,9 +199,66 @@ def t_grok_transport():
     os.environ.pop("FORGE_GROK_URL_PARENTS", None)
 
 
+def t_cdp_targets():
+    shared = "http://shared.example:9222"
+    parents = "http://parents.example:9222/"
+    with mock.patch.dict(os.environ, {"BU_CDP_URL": shared, "FORGE_GROK_CDP_PARENTS": parents}, clear=True), \
+         mock.patch.object(dl, "urlopen") as get, \
+         mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout="")) as run_harness:
+        dl._harness("probe", "parents", 45)
+        env = run_harness.call_args.kwargs["env"]
+        assert env["BU_NAME"] == "grok-parents" and env["BU_CDP_URL"] == parents
+        get.assert_called_once_with(parents.rstrip("/") + "/json/version", timeout=3)
+        get.reset_mock()
+        dl._harness("probe", "owner", 45)
+        env = run_harness.call_args.kwargs["env"]
+        assert env["BU_NAME"] == "grok-owner" and env["BU_CDP_URL"] == shared
+        get.assert_called_once_with(shared + "/json/version", timeout=3)
+        assert os.environ["BU_CDP_URL"] == shared
+        del os.environ["BU_CDP_URL"]
+        get.reset_mock()
+        dl._harness("probe", "owner", 45)
+        assert "BU_CDP_URL" not in run_harness.call_args.kwargs["env"]
+        get.assert_not_called()
+
+
+def t_host_unreachable():
+    config = {"FORGE_DAYCARE_LLM": "grok", "FORGE_GROK_BOTS": "parents,owner,staff",
+              "BU_CDP_URL": "http://shared.example:9222", "FORGE_GROK_CDP_PARENTS": "http://down.example:9222"}
+
+    def get(url, timeout):
+        if url == "http://down.example:9222/json/version":
+            raise URLError("down.example refused connection")
+        assert url == "http://shared.example:9222/json/version" and timeout == 3
+        return mock.MagicMock()
+
+    calls = []
+    pages = [subprocess.CompletedProcess([], 0, stdout='PROBE {"composer": false, "login": true}\n'),
+             subprocess.CompletedProcess([], 0, stdout='PROBE {"composer": true, "login": false}\n')]
+    with mock.patch.dict(os.environ, config, clear=True), \
+         mock.patch.dict(dl._PROBES, clear=True), \
+         mock.patch.object(dl, "urlopen", side_effect=get), \
+         mock.patch.object(dl, "_key", return_value="k"), \
+         mock.patch.object(dl, "on_fallback") as alert, \
+         mock.patch.object(review_agent, "_claude", fake_claude(calls)), \
+         mock.patch.object(subprocess, "run", side_effect=pages) as run_harness:
+        assert dl.draft("sys", "usr", key="k", bot="parents") == CLAUDE and len(calls) == 1
+        run_harness.assert_not_called()
+        event = dl.events()[-1]
+        assert event["kind"] == "fallback" and event["bot"] == "parents"
+        assert event["reason"] == "GrokHostUnreachable: grok host unreachable"
+        alert.assert_called_once_with(event["reason"])
+        assert dl.health()["grok"] == {
+            "ok": False, "bots": {"parents": False, "owner": False, "staff": True},
+            "detail": "parents: host unreachable; owner: logged out; staff: ok",
+        }
+        assert run_harness.call_count == 2
+
+
 def t_health():
     setmode(None)
-    h = dl.health()
+    with mock.patch.object(dl, "_key", return_value="k"):
+        h = dl.health()
     assert h["mode"] == "claude" and h["grok"]["ok"] is False and h["grok"]["bots"] == {}
     setmode("grok")
     try:
@@ -218,6 +286,8 @@ def t_health():
 for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_claude_never_touches_grok),
                  ("shadow returns claude, logs grok", t_shadow), ("grok falls back to claude + hook", t_grok_fallback),
                  ("strip_stop", t_strip_stop), ("grok transport (mocked)", t_grok_transport),
+                 ("CDP target override, shared fallback, and local default", t_cdp_targets),
+                 ("CDP outage falls back and is distinct from logout", t_host_unreachable),
                  ("health never raises", t_health)):
     run(name, fn)
 print("daycare_llm OK")

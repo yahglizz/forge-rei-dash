@@ -1,0 +1,16 @@
+[Unit]
+Description=Grokbot headed Chrome
+Requires=grok-xvfb.service
+After=grok-xvfb.service
+
+[Service]
+Type=simple
+User=grokbot
+Environment=HOME=/home/grokbot
+Environment=DISPLAY=:99
+ExecStart=/usr/bin/google-chrome-stable --no-first-run --no-default-browser-check --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir=/home/grokbot/chrome-profile
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
