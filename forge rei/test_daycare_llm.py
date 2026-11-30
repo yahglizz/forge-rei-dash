@@ -356,7 +356,7 @@ def t_not_sent_and_too_long():
             assert "too long" in str(e)
     with mock.patch.object(dl, "_harness", return_value="<<<GROK_REPLY\nx\nGROK_REPLY>>>\n") as h:
         dl._grok_ask("S" * 5000, "U", "parents")
-        assert h.call_args.args[0].count("insertText") == 1 and "range(0, len(prompt), 2500)" in h.call_args.args[0]
+        assert h.call_args.args[0].count("insertText") == 1 and "range(0, len(prompt), 1500)" in h.call_args.args[0]
 
 
 for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_claude_never_touches_grok),

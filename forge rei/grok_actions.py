@@ -223,7 +223,7 @@ def _action_note():
 def _prompt(system_fn, message, history_text, contact_id):
     import grok_context
     # grok refuses a ~80K-char message: keep the head (creed, identity, brief); the employee style still goes LAST
-    system = system_fn()[:int(os.environ.get("FORGE_GROK_SYSTEM_CAP") or 30000)] + _action_note() + caveman.employee_block()
+    system = system_fn()[:int(os.environ.get("FORGE_GROK_SYSTEM_CAP") or 18000)] + _action_note() + caveman.employee_block()
     ctx = grok_context.context_block(message, contact_id)
     user = (history_text or "") + f"OPERATOR: {message}\n" + (("\n" + ctx + "\n") if ctx else "") + "YOU:"
     # tainted = outside text may be in the prompt: this turn's lookup, or any earlier thread row (rows carry no clean flag here)

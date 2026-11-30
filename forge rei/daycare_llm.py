@@ -116,8 +116,8 @@ try:
     else:
         js("document.querySelector(" + json.dumps(comp) + ").focus()")
         n0 = js("document.querySelectorAll(" + json.dumps(umsg) + ").length") or 0
-        for i in range(0, len(prompt), 2500):   # one huge insert times out in the editor; chunks do not
-            js("document.execCommand('insertText', false, " + json.dumps(prompt[i:i + 2500]) + ")")
+        for i in range(0, len(prompt), 1500):   # one huge insert times out in the editor; chunks do not
+            js("document.execCommand('insertText', false, " + json.dumps(prompt[i:i + 1500]) + ")")
         prev_len = -1   # a long insert keeps rendering after execCommand returns: Enter too early is swallowed
         for _ in range(40):
             wait(1)
@@ -244,8 +244,17 @@ def _grok_ask(system, user, bot="parents", timeout=None):
     script = _ASK.format(url=json.dumps(_url(bot)), prompt=json.dumps(prompt, ensure_ascii=False),
                          limit=timeout, comp=json.dumps(_COMPOSER),
                          rsel=json.dumps(os.environ.get("FORGE_GROK_REPLY_SEL") or _SCROLLER), umsg=json.dumps(_USERMSG))
-    with _lock(bot):
-        out = _harness(script, bot, timeout + 60)
+    for attempt in range(2):   # the editor sometimes times out on a long insert: one fresh tab, one more try
+        with _lock(bot):
+            try:
+                out = _harness(script, bot, timeout + 60)
+            except RuntimeError as e:
+                if attempt == 0 and "timed out" in str(e):
+                    continue
+                raise
+        if "GROK_NOT_SENT" in out and attempt == 0:
+            continue
+        break
     if "GROK_LOGGED_OUT" in out:
         raise GrokLoggedOut("grok.com shows a login wall for bot %s" % bot)
     if "GROK_NOT_SENT" in out:
