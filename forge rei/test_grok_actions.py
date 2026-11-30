@@ -25,7 +25,13 @@ def test_parse():
     assert [a["do"] for a in acts] == ["tag_add", "read_status", "rm_rf"], acts   # malformed dropped, cap 3
     assert acts[2]["refused"] and acts[1]["args"] == {}
     assert ga.parse("plain")[1] == [] and ga.parse(None) == ("", [])
-    print("ok parse: blocks stripped, malformed dropped, allowlist, cap 3")
+    # grok.com page text has no fences: "action" label then the JSON
+    c2, a2 = ga.parse('Checking.\naction {"do":"read_status","args":{"target":"grok"},"why":"x"}\nDone.')
+    assert [a["do"] for a in a2] == ["read_status"] and " ".join(c2.split()) == "Checking. Done.", (c2, a2)
+    c3, a3 = ga.parse('action\n{"do":"bus_note","args":{"text":"a {b}"}}')
+    assert a3[0]["args"]["text"] == "a {b}" and c3 == "", (c3, a3)
+    assert ga.parse("the action {not json} ok")[1] == [] and ga.parse("no action here")[1] == []
+    print("ok parse: blocks stripped, malformed dropped, allowlist, cap 3, bare action json")
 
 
 def test_run_refuses_non_owner():

@@ -41,12 +41,36 @@ BOT = "owner"                       # its own browser-harness daemon + lock (BU_
 _BLOCK = re.compile(r"```[ \t]*action\b[ \t]*\n?(.*?)```", re.S | re.I)
 
 
+# grok.com's page text drops the ``` fences: a code block reads back as "action" then the JSON.
+_BARE = re.compile(r"(?im)^[ \t]*action[ \t]*\n?[ \t]*(?=\{)")
+
+
+def _bare(text):
+    """-> (text with bare 'action {json}' spans removed, [raw json strings]). Fenced blocks are already gone."""
+    raws, out, pos, dec = [], [], 0, json.JSONDecoder()
+    for m in _BARE.finditer(text):
+        if m.start() < pos:
+            continue
+        try:
+            _obj, end = dec.raw_decode(text, m.end())
+        except ValueError:
+            continue
+        raws.append(text[m.end():end])
+        out.append(text[pos:m.start()])
+        pos = end
+    return "".join(out) + text[pos:], raws
+
+
 def parse(text):
-    """-> (clean_text, actions). Every ```action block is removed from the text, valid or not.
+    """-> (clean_text, actions). Every action block is removed from the text, valid or not.
     Kept: JSON objects whose "do" is on the allowlist, at most MAX_ACTIONS. Unknown names are kept
     as {"do": name, "refused": reason} so run() can say why in one line."""
+    text = str(text or "")
+    raws = _BLOCK.findall(text)
+    text = _BLOCK.sub("", text)
+    text, more = _bare(text)
     acts = []
-    for raw in _BLOCK.findall(str(text or "")):
+    for raw in raws + more:
         try:
             a = json.loads(raw.strip())
         except ValueError:
@@ -58,7 +82,7 @@ def parse(text):
         elif not isinstance(a.get("args"), dict):
             a["args"] = {}
         acts.append(a)
-    clean = re.sub(r"\n{3,}", "\n\n", _BLOCK.sub("", str(text or ""))).strip()
+    clean = re.sub(r"\n{3,}", "\n\n", text).strip()
     return clean, acts[:MAX_ACTIONS]
 
 
@@ -174,10 +198,15 @@ def run(actions, *, source, tainted=False):
             dash_live.take()      # Slack: cards stay queued for the dashboard tap; nothing else leaks
 
 
+_ACTION_NOTE = ("\n\n=== ACTIONS ===\nTo do something, add one ```action {json}``` block (do: read_status, tag_add, "
+                "run_workflow, post_slack, bus_note, draft_reply). The box runs it and writes the Done / Not done receipt "
+                "itself, so write no Done or Not done line for it. Never say you did something an action did not do.\n")
+
+
 def _prompt(system_fn, message, history_text, contact_id):
     import grok_context
     # grok refuses a ~80K-char message: keep the head (creed, identity, brief); the employee style still goes LAST
-    system = system_fn()[:int(os.environ.get("FORGE_GROK_SYSTEM_CAP") or 30000)] + caveman.employee_block()
+    system = system_fn()[:int(os.environ.get("FORGE_GROK_SYSTEM_CAP") or 30000)] + _ACTION_NOTE + caveman.employee_block()
     ctx = grok_context.context_block(message, contact_id)
     user = (history_text or "") + f"OPERATOR: {message}\n" + (("\n" + ctx + "\n") if ctx else "") + "YOU:"
     # tainted = outside text may be in the prompt: this turn's lookup, or any earlier thread row (rows carry no clean flag here)
