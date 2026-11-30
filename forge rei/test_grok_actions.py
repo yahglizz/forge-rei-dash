@@ -193,6 +193,10 @@ def test_read_loop():
     assert len(n) == ga.MAX_ROUNDS, n
     sq = ga._squeeze({"a": None, "b": "", "c": [{"x": 1, "y": None}], "d": "z" * 500, "e": 0})
     assert sq == {"c": [{"x": 1}], "d": "z" * 100, "e": 0}, sq
+    big = {"stages": [{"name": f"s{i}", "count": 30, "cards": [{"n": "x" * 80} for _ in range(30)]} for i in range(6)]}
+    fit = ga._fit(big, 3000)
+    assert len(json.dumps(fit, separators=(",", ":"))) <= 3000 and [st["count"] for st in fit["stages"]] == [30] * 6, len(json.dumps(fit))
+    assert fit["stages"][0]["cards"][-1] == {"_more": 28}
     print("ok read loop: read runs, result fed back, bounded rounds")
 
 

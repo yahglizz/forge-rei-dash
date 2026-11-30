@@ -272,6 +272,29 @@ def _squeeze(v, depth=0):
     return v[:100] if isinstance(v, str) else v
 
 
+def _fit(v, cap):
+    """Shrink the biggest lists (keep 2 items + a "_more" count) until the JSON fits, so every group's own count survives."""
+    for _ in range(200):
+        if len(json.dumps(v, default=str, separators=(",", ":"))) <= cap:
+            break
+        best = []
+        stack = [v]
+        while stack:
+            x = stack.pop()
+            if isinstance(x, dict):
+                stack += list(x.values())
+            elif isinstance(x, list):
+                if len(x) > 2 and not (isinstance(x[-1], dict) and "_more" in x[-1]):
+                    best.append(x)
+                stack += x
+        if not best:
+            break
+        big = max(best, key=lambda l: len(json.dumps(l, default=str)))
+        n = len(big)
+        big[:] = big[:2] + [{"_more": n - 2}]
+    return v
+
+
 def _read(a):
     """Run one read action through dash_live; -> one capped line of data for the next Grok round."""
     import dash_live
@@ -283,7 +306,7 @@ def _read(a):
         res = dash_live.run_tool(do, inp, "solomon")
     except Exception as e:  # noqa: BLE001
         res = {"error": type(e).__name__}
-    return f"{do} {inp.get('path') or inp.get('q')}: " + json.dumps(_squeeze(res), default=str, separators=(",", ":"))[:READ_CAP]
+    return f"{do} {inp.get('path') or inp.get('q')}: " + json.dumps(_fit(_squeeze(res), READ_CAP), default=str, separators=(",", ":"))[:READ_CAP]
 
 
 def _converse(system, user, tainted):
