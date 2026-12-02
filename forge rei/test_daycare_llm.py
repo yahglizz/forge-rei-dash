@@ -406,6 +406,26 @@ def t_not_sent_and_too_long():
         assert h.call_args.args[0].count("insertText") == 1 and "range(0, len(prompt), 1500)" in h.call_args.args[0]
 
 
+def t_brief_timeout():
+    seen = []
+    def fake(script, bot, timeout):
+        seen.append((bot, timeout))
+        return "<<<GROK_REPLY\nx\nGROK_REPLY>>>\n"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("FORGE_GROK_TIMEOUT")}
+    with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(dl, "_harness", fake):
+        dl._grok_ask("s", "u", "brief")
+        dl._grok_ask("s", "u", "parents")
+        os.environ["FORGE_GROK_TIMEOUT"] = "90"
+        dl._grok_ask("s", "u", "brief")                       # plain timeout does not touch brief
+        dl._grok_ask("s", "u", "parents")
+        os.environ["FORGE_GROK_TIMEOUT_BRIEF"] = "300"
+        dl._grok_ask("s", "u", "brief")
+        dl._grok_ask("s", "u", "parents")
+        dl._grok_ask("s", "u", "brief", timeout=15)           # explicit arg still wins
+    assert seen == [("brief", 300), ("parents", 180), ("brief", 300), ("parents", 150),
+                    ("brief", 360), ("parents", 150), ("brief", 75)], seen   # harness gets timeout + 60
+
+
 for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_claude_never_touches_grok),
                  ("shadow returns claude, logs grok", t_shadow), ("grok falls back to claude + hook", t_grok_fallback),
                  ("grok-only raises and records outage without calling Claude", t_grok_no_fallback),
@@ -417,6 +437,7 @@ for name, fn in (("mode parsing", t_mode), ("claude mode never touches grok", t_
                  ("recent ask failures affect health without probing the failed bots", t_health_recent_asks),
                  ("leak guard, no-links prefix, grok drafts tap-only", t_leak_guard_and_tap_only),
                  ("grok-only needs no Claude key or credits", t_grok_only_needs_no_claude),
-                 ("unsent message and oversize prompt raise", t_not_sent_and_too_long)):
+                 ("unsent message and oversize prompt raise", t_not_sent_and_too_long),
+                 ("brief bot gets its own longer timeout", t_brief_timeout)):
     run(name, fn)
 print("daycare_llm OK")

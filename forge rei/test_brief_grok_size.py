@@ -134,6 +134,24 @@ assert total < 52000, total
 assert "[trimmed" in gu, "data cut without a marker"
 assert gres["brief"]["promptTrim"]["dataChars"] < gres["brief"]["promptTrim"]["dataFullChars"]
 
+# trim wording: the bot is told to say Unknown and never mention trimming; leaked jargon is scrubbed (grok path only).
+assert 'is simply Unknown: write "Unknown"' in gu and "NEVER mention trimming" in gu
+assert dd._scrub_trim({"a": ["It was trimmed, so it's Unknown", "[trimmed 3 rows] x", "Cut For Length"], "n": 2}) == \
+    {"a": ["It was Unknown, so it's Unknown", "Unknown x", "Unknown"], "n": 2}
+assert dd._scrub_trim("Normal text, 3 open seats.") == "Normal text, 3 open seats."
+_real_draft = daycare_llm.draft
+daycare_llm.draft = lambda *a, **k: '{"headline": "Seats was trimmed", "priorities": ["[trimmed 2 rows]"]}'
+try:
+    for _m, _want in (("grok", "Seats was Unknown"), ("claude", "Seats was trimmed")):
+        os.environ["FORGE_DAYCARE_LLM"] = _m
+        _E = dd.SolomonEngine.__new__(dd.SolomonEngine)
+        import threading as _t
+        _E.lock, _E.learn_state, _E.brief_count, _E._sk_mtime, _E._sk_text = _t.Lock(), {}, 0, None, ""
+        assert _E.build_brief()["brief"]["headline"] == _want, _m
+finally:
+    daycare_llm.draft = _real_draft
+print("ok — trim wording + scrub (grok only)")
+
 # (c) the brief's instructions + JSON schema + triage order survive in the compact system.
 for key in ("headline", "priorities", "enrollment", "money", "people", "roster", "followUps",
             "campaignHealth", "competitorRead", "creativeRecommendations", "delegations",

@@ -7,6 +7,10 @@ FORGE_DAYCARE_LLM (env), default `claude`:
   grok    Grok answers (a logged-in grok.com tab driven by the `browser-harness` CLI). On failure,
           records the outage (events(), on_fallback hook) and falls back to Claude by default.
 
+FORGE_GROK_TIMEOUT (default 120 s) is how long one Grok reply may take to settle; the harness process
+gets that + 60 s. The "brief" bot reads FORGE_GROK_TIMEOUT_BRIEF instead (default 240 s): its prompt is big
+and one real ask took 122.6 s. Every other bot keeps FORGE_GROK_TIMEOUT.
+
 FORGE_DAYCARE_FALLBACK=none raises GrokUnavailable on a Grok failure in grok mode.
 
 Grok is not an Anthropic call, so it does not go through review_agent's model gate; the Claude path
@@ -256,7 +260,8 @@ def _grok_ask(system, user, bot="parents", timeout=None, *, allow_connectors=Fal
 
 
 def _grok_ask_raw(system, user, bot="parents", timeout=None, *, allow_connectors=False):
-    timeout = timeout or int(os.environ.get("FORGE_GROK_TIMEOUT") or 120)
+    env, default = ("FORGE_GROK_TIMEOUT_BRIEF", 240) if bot == "brief" else ("FORGE_GROK_TIMEOUT", 120)
+    timeout = timeout or int(os.environ.get(env) or default)
     connectors = os.environ.get("FORGE_GROK_CONNECTORS", "").strip() if bot == "owner" and allow_connectors else ""
     # ponytail: connectors are account-level. This prefix only instructs the model.
     actions = (f"You may use only these connectors to READ: {connectors}. "

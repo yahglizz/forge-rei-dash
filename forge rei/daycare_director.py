@@ -291,6 +291,18 @@ def _shrink(v, rows, chars):
     return v
 
 
+_TRIM_LEAK = re.compile(r"\[trimmed[^\]]*\]|\btrimmed\b|cut for length", re.I)
+
+
+def _scrub_trim(v):
+    """Grok brief only: swap prompt-jargon that leaked into the output ("trimmed") for "Unknown"."""
+    if isinstance(v, dict):
+        return {k: _scrub_trim(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_scrub_trim(x) for x in v]
+    return _TRIM_LEAK.sub("Unknown", v) if isinstance(v, str) else v
+
+
 def _peer_coaching():
     """Lessons other FORGE agents (Eco, Dyson…) shared with Solomon — in the PROMPT, not just learn().
     Before this a tip only mattered after a successful playbook rewrite (self-improve is off)."""
@@ -910,13 +922,16 @@ class SolomonEngine:
             + "\n\nProduce the growth brief now."
         )
         trim = None
-        if daycare_llm.mode() == "grok":
+        grok = daycare_llm.mode() == "grok"
+        if grok:
             # Grok's browser prompt is capped (~60K chars); the full system alone is ~87K.
             system, user, trim = self._grok_brief_prompt(rules, live, user.split("\n\n(", 1)[1:])
         try:
             import daycare_replies
             raw = _strip_fences(daycare_replies.lane_strip(daycare_llm.draft(system, user, max_tokens=BRIEF_MAX_TOKENS, effort="medium", model=review_agent.SMART_MODEL, bot="brief", key=key), "brief"))
             parsed = json.loads(raw)
+            if grok:
+                parsed = _scrub_trim(parsed)
         except Exception as e:  # noqa: BLE001
             self.last_error = f"brief: {e}"
             return {"ok": False, "error": f"brief generation failed: {e}"}
@@ -989,7 +1004,9 @@ class SolomonEngine:
                   + ("\n\n=== YOUR PLAYBOOK (excerpt) ===\n" + _clip(self._playbook_only(), 1500))
                   + _clip(_peer_coaching() + self._recent_brain_context(), 1200))
         tail = "".join("\n\n(" + t for t in tail_parts) or "\n\nProduce the growth brief now."
-        head = "TODAY'S LIVE CENTER DATA (compacted; '[trimmed …]' marks cut data — treat it as Unknown, never zero):\n"
+        head = ("TODAY'S LIVE CENTER DATA (compacted). Data marked '[trimmed …]' is simply Unknown: write \"Unknown\" "
+                "(or \"not in this brief's data\"), never zero. NEVER mention trimming, cutting, markers, "
+                "compaction or this prompt in your output:\n")
         budget = min(self.GROK_USER_CAP, self.GROK_SOFT_LIMIT - len(system) - len(head) - len(tail))
         data, level = None, None
         for level, (rows, chars) in enumerate(((10, 300), (5, 160), (3, 80), (2, 40))):
