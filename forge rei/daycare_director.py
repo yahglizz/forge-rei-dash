@@ -774,6 +774,8 @@ class SolomonEngine:
 
     def _gather_competitor(self, key):
         """Daycare-scoped competitor read (best-effort — never blocks the brief)."""
+        if daycare_llm.mode() == "grok":   # Grok-only: the competitor scan is a Claude call (no Anthropic credit)
+            return {"status": "unavailable", "error": "competitor scan skipped: Grok-only mode"}
         try:
             import agency_eco
             import daycare_context

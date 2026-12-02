@@ -509,7 +509,9 @@ def _event_class(msg):
                  "edit_request", "dyson_plan"):
         return dtype
     if msg.get("kind") == "handoff":
-        return "handoff"
+        # Solomon's brief delegations are daycare content (may name families); the "handoff" class
+        # pings the WHOLESALE chat, so keep them on the bus only. Scout/Atlas/Ace -> Marcus still ping.
+        return None if msg.get("from") == "solomon" else "handoff"
     if msg.get("from") in ("dyson", "eco"):
         return "agency"
     return None
