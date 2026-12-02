@@ -51,6 +51,12 @@ After deploy, confirm `/opt/forge/.deployed_sha`, `forge-reios` and `/api/health
 - Connector logs on the box: `/opt/forge/connector.out.log` and `.err.log`. Fallback reasons are in memory only (`daycare_llm.events()`, `last()`).
 - Wholesale, agency and other agents still need Claude credits and are out of scope.
 
+## 2026-12-02 closing E2E (deployed `4d147e7`)
+Haiku E2E loops 1-9 on the box, findings fixed by Sonnet/Opus, retested. Fixed along the way: audit route shadowed by `_handle_daycare_get`; log reason `confident_refused`; ads fact guard (`_fact_flags`); Solomon brief compacted for Grok (was ~87K system chars, cap 60K) with trim-jargon scrub and a 240 s `FORGE_GROK_TIMEOUT_BRIEF`.
+Live-verified (fresh asks, process-local stubs, no sends): owner chat read + low-confidence ask card; payments, parents, revive, brief (real ~39K prompt, 11/11 keys), ads; audit endpoint; hermetic brief-size test on the box (41,073 chars). Probe scripts live in the session scratchpad only (not in the repo).
+NOT verified live: a confident (>= 90) write that really runs (owner-chat `bus_note`/`post_slack` are refused after prior chat by the existing taint rule; unit-tested only); `build_brief` on real prod data; the 8 AM audit block (first post 2026-12-01/02 08:00 ET); `FORGE_DAYCARE_REPLY_AUTO` stays off.
+OPEN, owner: true 24/7 needs the droplet host (`deploy/grokbot-host/`, 2 GB+; owner creates it and signs in to grok.com once). Until then the Mac must stay awake. Native Grok connectors stay prompt-forbidden (they bypass the confidence gate and tap cards); power goes through the gated action bridge. Scheduled brief (`FORGE_SOLOMON_BRIEF`) still OFF until one live brief is reviewed. 12 stale parent drafts (oldest ~47 days) await the owner's tap.
+
 ## 2026-12-01 outage note (Mac host)
 - Symptom: `/api/grokbot/status` showed `GrokHostUnreachable`, `fallbacks24h=50`, box `curl 127.0.0.1:9223` HTTP 000. On the Mac the bot Chrome process was alive (up 8h) but nothing listened on 9223 ("Connection refused"). Chrome had auto-updated on disk (158.0.8127.38 → .107) and the Mac had slept (deep idle, network error -105).
 - Fix that worked: `launchctl kickstart -k gui/$(id -u)/com.forge.grokbot-chrome` (profile and logins persist on AgentDrive), then on the box `BU_NAME=grok-<bot> BU_CDP_URL=http://127.0.0.1:9223 browser-harness --reload` for all six bots. The status page keeps "last ask failed" for a bot until its next successful ask or a service restart.
