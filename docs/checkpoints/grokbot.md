@@ -51,6 +51,11 @@ After deploy, confirm `/opt/forge/.deployed_sha`, `forge-reios` and `/api/health
 - Connector logs on the box: `/opt/forge/connector.out.log` and `.err.log`. Fallback reasons are in memory only (`daycare_llm.events()`, `last()`).
 - Wholesale, agency and other agents still need Claude credits and are out of scope.
 
+## 2026-12-01 outage note (Mac host)
+- Symptom: `/api/grokbot/status` showed `GrokHostUnreachable`, `fallbacks24h=50`, box `curl 127.0.0.1:9223` HTTP 000. On the Mac the bot Chrome process was alive (up 8h) but nothing listened on 9223 ("Connection refused"). Chrome had auto-updated on disk (158.0.8127.38 → .107) and the Mac had slept (deep idle, network error -105).
+- Fix that worked: `launchctl kickstart -k gui/$(id -u)/com.forge.grokbot-chrome` (profile and logins persist on AgentDrive), then on the box `BU_NAME=grok-<bot> BU_CDP_URL=http://127.0.0.1:9223 browser-harness --reload` for all six bots. The status page keeps "last ask failed" for a bot until its next successful ask or a service restart.
+- Box is 1 vCPU / 961 MB RAM: it cannot host Chrome. True 24/7 needs the droplet kit (`deploy/grokbot-host/`, 2 GB+ droplet, owner signs in to grok.com once).
+
 ## Rules that never change
 - Daycare only. Keep ATOB and A Mother's Touch (AMT) separate; AMT shares the ATOB Stripe key, so never send AMT pay links.
 - Propose, review, execute: nothing outward (parent SMS, email, pay link, pipeline move, spend, delete, deploy to a client site) without the owner's tap/yes. Grok drafts never auto-send.
