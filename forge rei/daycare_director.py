@@ -1030,8 +1030,13 @@ class SolomonEngine:
         actually SEES it in chat. An assignment, never an action (rule 2). One open copy only."""
         try:
             import agents_hub
-            title = f"Daycare ads (from Solomon): {task[:140]}"
-            if any(r.get("agentId") == "eco" and r.get("title") == title and r.get("status") == "open"
+            prefix = "Daycare ads (from Solomon): "
+            title = f"{prefix}{task[:140]}"
+            # The brief words this task differently every run, so dedupe on the prefix
+            # (the only "source" field a hub task has) + open + created in the last 20 hours.
+            cutoff = int(time.time() * 1000) - 20 * 3600 * 1000
+            if any(r.get("agentId") == "eco" and str(r.get("title") or "").startswith(prefix)
+                   and r.get("status") == "open" and (r.get("createdAt") or 0) >= cutoff
                    for r in agents_hub._load()):
                 return
             agents_hub.send_task("eco", title, note="Daycare enrollment ads — use the daycare context brief "

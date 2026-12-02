@@ -8,6 +8,7 @@ All paths are jailed inside the vault root.
 """
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -18,6 +19,7 @@ from pathlib import Path
 
 VAULT = Path(os.environ.get(
     "FORGE_VAULT", str(Path.home() / "Desktop" / "Agentic-OS" / "vault"))).resolve()
+_warned_no_vault = False
 BRAIN_URL = os.environ.get("BRAIN_URL", "http://localhost:7878")
 SKIP_DIRS = {".obsidian", ".git", ".trash"}
 AGENT_SKILLS = {
@@ -168,6 +170,15 @@ def recent(n=20):
 
 def write_note(rel, content, reason="FORGE update"):
     """Write/overwrite a vault note and git-commit if the vault is a repo."""
+    if not VAULT.is_dir() and not os.environ.get("FORGE_VAULT"):
+        # A process started without FORGE_VAULT must not silently grow a stray vault tree
+        # (e.g. /root/Desktop/Agentic-OS/vault on the box). Skip; callers read "committed".
+        global _warned_no_vault
+        if not _warned_no_vault:
+            _warned_no_vault = True
+            logging.getLogger(__name__).warning(
+                "brain_io: vault %s is missing and FORGE_VAULT is unset; skipping note writes", VAULT)
+        return {"ok": False, "path": rel, "committed": False, "error": "vault missing"}
     p = _safe(rel)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(content)

@@ -5,6 +5,7 @@ telegram_io.send, agency_eco._daycare_competitor and agents_hub are stubbed; no 
 """
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -87,6 +88,38 @@ class HandoffRoutingTests(unittest.TestCase):
                            "text": "Scout handed Seller A to Marcus", "data": {"convId": "c1"}})
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.sent[0][1].get("business"), "wholesale")
+
+
+class EcoTaskDedupeTests(unittest.TestCase):
+    """_task_eco: one open Eco task per ~day no matter how the brief words it. Hub is stubbed."""
+    P = "Daycare ads (from Solomon): "
+
+    def run_tasks(self, rows, *tasks):
+        sent = []
+        import agents_hub
+        with mock.patch.object(agents_hub, "_load", lambda: list(rows)), \
+             mock.patch.object(agents_hub, "send_task", lambda a, t, note="", business=None: (
+                 sent.append(t), rows.append({"agentId": a, "title": t, "status": "open",
+                                              "createdAt": int(time.time() * 1000)}))[0] or {"ok": True}):
+            for t in tasks:
+                dd.SolomonEngine._task_eco(None, t)
+        return sent
+
+    def test_different_wording_same_day_one_task(self):
+        sent = self.run_tasks([], "Boost the toddler-room ad", "Refresh creative for infant seats")
+        self.assertEqual(len(sent), 1)
+
+    def test_closed_or_old_task_does_not_block(self):
+        now = int(time.time() * 1000)
+        for row in ({"status": "done", "createdAt": now},
+                    {"status": "open", "createdAt": now - 21 * 3600 * 1000}):
+            rows = [{"agentId": "eco", "title": self.P + "old wording", **row}]
+            self.assertEqual(len(self.run_tasks(rows, "new wording")), 1, row)
+
+    def test_other_open_eco_task_does_not_block(self):
+        rows = [{"agentId": "eco", "title": "Wholesale thing", "status": "open",
+                 "createdAt": int(time.time() * 1000)}]
+        self.assertEqual(len(self.run_tasks(rows, "new wording")), 1)
 
 
 if __name__ == "__main__":
