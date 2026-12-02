@@ -241,21 +241,72 @@ def _leaks(text, *sources):
     return ""
 
 
-_LAST = {}   # bot -> {"t": epoch, "ok": bool, "err": short text}: the dashboard's "last used" per bot
+_LAST = {}   # bot -> {"t": epoch, "ok": bool, "err": short text, "ms": int}: the dashboard's "last used" per bot
+LAST_FILE = HERE / "marcus_state" / "grok_last.json"   # survives a restart; display only, never feeds health()
+_PERSISTED = None                                      # bot -> record loaded from LAST_FILE (None = not loaded yet)
+_PLOCK = threading.Lock()
+_FLUSH_EVERY = 5                                       # seconds between disk writes, unless a bot's ok flips
+_FLUSHED = {"at": 0.0}
 
 
 def last():
+    """In-memory asks since this process started. health() and the audit read this, never the disk copy."""
     return {k: dict(v) for k, v in _LAST.copy().items()}
+
+
+def _load():
+    global _PERSISTED
+    if _PERSISTED is None:
+        out = {}
+        try:
+            with open(forge_atomic.guard_state_path(LAST_FILE)) as f:
+                for bot, v in json.load(f).items():
+                    if isinstance(v, dict) and isinstance(v.get("t"), (int, float)) and isinstance(v.get("ok"), bool):
+                        ms = v.get("ms")
+                        out[str(bot)] = {"t": float(v["t"]), "ok": v["ok"], "err": str(v.get("err") or "")[:120],
+                                         "ms": ms if isinstance(ms, int) else None}
+        except Exception:  # noqa: BLE001 - missing, corrupt or odd-shaped file: start empty
+            pass
+        _PERSISTED = out
+    return _PERSISTED
+
+
+def last_persisted(now=None):
+    """Last ask per bot from before the last restart, for display only: {bot: {t, ok, err, ms, persisted: True, ageSec}}.
+    Bots asked since this process started are left out (last() has the fresher record)."""
+    now = now or time.time()
+    with _PLOCK:
+        disk = dict(_load())
+    return {b: {**v, "persisted": True, "ageSec": max(0, int(now - v["t"]))} for b, v in disk.items() if b not in _LAST}
+
+
+def _record(bot, ok, err, ms):
+    """Remember one ask in memory, and best-effort on disk. Never raises into the ask path."""
+    prev = _LAST.get(bot)
+    rec = _LAST[bot] = {"t": time.time(), "ok": ok, "err": err, "ms": ms}
+    try:
+        with _PLOCK:
+            prev = prev or _load().get(bot)
+            if not (prev is None or prev["ok"] != ok) and rec["t"] - _FLUSHED["at"] < _FLUSH_EVERY:
+                return   # ponytail: an ask inside the throttle window is only on disk after the next write; ceiling 5 s of loss
+            _FLUSHED["at"] = rec["t"]
+            snap = {**_load(), **{b: dict(v) for b, v in _LAST.copy().items()}}
+            for v in snap.values():
+                v["err"] = _PII.sub("[x]", str(v.get("err") or ""))[:120]   # no phone or email in a status file
+            forge_atomic.atomic_write_json(forge_atomic.guard_state_path(LAST_FILE), snap)
+    except Exception:  # noqa: BLE001 - status bookkeeping must never fail a parent reply
+        pass
 
 
 def _grok_ask(system, user, bot="parents", timeout=None, *, allow_connectors=False):
     """Ask grok.com (the bot's own tab) and return the reply text. Raises on anything but a reply."""
+    t0 = time.time()
     try:
         text = _grok_ask_raw(system, user, bot, timeout, allow_connectors=allow_connectors)
     except Exception as e:  # noqa: BLE001 - recorded, then re-raised for the caller's fallback policy
-        _LAST[bot] = {"t": time.time(), "ok": False, "err": f"{type(e).__name__}: {e}"[:120]}
+        _record(bot, False, f"{type(e).__name__}: {e}"[:120], int((time.time() - t0) * 1000))
         raise
-    _LAST[bot] = {"t": time.time(), "ok": True, "err": ""}
+    _record(bot, True, "", int((time.time() - t0) * 1000))
     return text
 
 

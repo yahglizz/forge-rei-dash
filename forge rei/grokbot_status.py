@@ -116,6 +116,8 @@ ROSTER = (("parents", "ATOB Parents", "drafts parent replies"), ("payments", "AT
 def _bots(m, grok_bots):
     import os
     last = _try(lambda: m.last(), {}) if m else {}
+    # asks from before the last restart fill the display fields only; grok.ok never reads them
+    last = {**(_try(lambda: m.last_persisted(), {}) if m else {}), **last}
     out = []
     for key, name, job in ROSTER:
         l = last.get(key) or {}
@@ -126,7 +128,8 @@ def _bots(m, grok_bots):
             tools = []
         policy = "shared account, prompt allows reads on a clean first round" if tools else "shared account, prompt forbids use"
         out.append({"id": key, "name": name, "job": job, "tools": tools, "toolsPolicy": policy,
-                    "probe": (grok_bots or {}).get(key), "lastAt": l.get("t"), "lastOk": l.get("ok"), "lastErr": l.get("err") or ""})
+                    "probe": (grok_bots or {}).get(key), "lastAt": l.get("t"), "lastOk": l.get("ok"), "lastErr": l.get("err") or "",
+                    "persisted": bool(l.get("persisted")), "ageSec": max(0, int(time.time() - l["t"])) if l.get("t") else None})
     return out
 
 
