@@ -333,3 +333,14 @@ whether something belongs here or in a per-business file, ask: *does every
 agent in every business need to know this, or just one?* Cross-business →
 here. One business → that business's `*-context.md`. One agent → that agent's
 playbook.
+
+## 11. Old agents being replaced (2026-12-04)
+
+This section is below the prompt-cut marker on purpose. It is a documentation note only. It does not change live agent prompts or turn anything off.
+
+Yahjair decided on Dec 4, 2026 that the old dashboard agents are being replaced by Grok bots. The old agents keep running until their Grok bots exist. Do not disable, delete, or change any agent code, config, loop, or workflow because of this note. The full mapping also lives in `AGENTS.md`.
+
+- **Orion** (CEO) → Grok bot **director** (the orchestrator)
+- **Solomon** (daycare growth and enrollment) → Grok bots **ATOB Customer** (leads, tours, enrollment), **ATOB Payments**, and **ATOB Ads**, run by director
+- **Marcus** (wholesale seller screening and replies, with Scout, Atlas, and follow-up) → Grok bots, not set up yet. Marcus and his lanes keep running.
+- **Dyson** (ClientForge agency, with Eco for Meta ads) → Grok bots, not set up yet. Dyson and Eco keep running.
