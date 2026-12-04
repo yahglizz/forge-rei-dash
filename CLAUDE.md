@@ -234,6 +234,8 @@ hypothesis, ranked falsifiable hypotheses, checkable completion criteria.
 
 ## 5. The agents
 
+> **2026-12-04 (docs only — nothing is turned off).** The old agents Orion, Solomon, Marcus, and Dyson are being replaced by Grok bots. Full mapping: `AGENTS.md` ("Old agents being replaced"). Marcus and Dyson, and their lanes, keep running until their Grok bots exist. Do not disable, delete, or change any agent code, config, loop, or workflow because of this note.
+
 > **2026-09-30 CONSOLIDATION (owner decision — supersedes the row counts below).** ONE main agent per
 > business + ONE CEO: **Marcus** (wholesale), **Dyson** (agency), **Solomon** (daycare), **Midas**
 > (dropship, archived) and **Orion** (CEO: oversees them, checks in, proposes assignments). Scout,

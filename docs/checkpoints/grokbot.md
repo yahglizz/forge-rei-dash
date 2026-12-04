@@ -2,6 +2,17 @@
 
 Updated 2026-11-30 by Codex. Run 2 worktree: `codex/grokbot-next2`. Deployed: `b62898b`. Prior release: `46e87d4`.
 
+## 2026-12-04 — Old agents being replaced by Grok bots (docs only)
+
+Owner decision: Orion, Solomon, Marcus, and Dyson are being replaced by Grok bots. This is a documentation note only. Nothing was turned off. No agent code, config, loop, or workflow was changed.
+
+- Orion (CEO) → Grok bot "director" (the orchestrator)
+- Solomon (daycare growth and enrollment) → Grok bots ATOB Customer (leads, tours, enrollment), ATOB Payments, and ATOB Ads, run by director
+- Marcus (wholesale, with Scout, Atlas, follow-up) → Grok bots not set up yet; Marcus and his lanes keep running
+- Dyson (ClientForge, with Eco) → Grok bots not set up yet; Dyson and Eco keep running
+
+Docs updated in `AGENTS.md`, `CLAUDE.md`, and `NORTH_STAR.md` (the NORTH_STAR note sits below the prompt-cut marker, so live agent prompts do not change).
+
 ## Next step
 
 Owner reviews the short-versus-long comparison below before deciding whether to enable `FORGE_GROK_LANE_PACK`.

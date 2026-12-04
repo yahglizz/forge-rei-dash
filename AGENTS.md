@@ -11,7 +11,7 @@ own. One agent per business (three active, one archived) + the CEO, Orion.*
 > then this. (This replaced an older Codex-era operating-manual copy; the
 > operating-manual content is canonical in `CLAUDE.md`, not duplicated here.)
 
-*Last updated: 2026-11-30.*
+*Last updated: 2026-12-04.*
 
 > **Per-agent cards live in [`agents/`](agents/), one file per agent, filed by
 > business.** This file is the single-page overview and is current as of 2026-11-11
@@ -23,6 +23,17 @@ own. One agent per business (three active, one archived) + the CEO, Orion.*
 > **Picking up from another agent (Claude ↔ Codex)?** Read [`docs/checkpoints/README.md`](docs/checkpoints/README.md)
 > and the workstream file in that folder (Grokbot: [`docs/checkpoints/grokbot.md`](docs/checkpoints/grokbot.md)) **first**.
 > Update it after every pushed commit and every live test.
+
+## Old agents being replaced (2026-12-04)
+
+Yahjair decided on Dec 4, 2026 that the old dashboard agents are being replaced by Grok bots. This is a note only. Nothing is turned off. Do not disable, delete, or change any agent code, config, loop, or workflow because of this note. The roster below is still the live dashboard roster until a later change turns something off.
+
+- **Orion** (CEO) → Grok bot **director** (the orchestrator)
+- **Solomon** (daycare growth and enrollment) → Grok bots **ATOB Customer** (leads, tours, enrollment), **ATOB Payments**, and **ATOB Ads**, run by director
+- **Marcus** (wholesale seller screening and replies, with Scout, Atlas, and follow-up) → Grok bots, not set up yet. Marcus and his lanes keep running.
+- **Dyson** (ClientForge agency, with Eco for Meta ads) → Grok bots, not set up yet. Dyson and Eco keep running.
+
+---
 
 ## The one rule that governs every agent
 
