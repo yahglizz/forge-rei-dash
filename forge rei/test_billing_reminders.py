@@ -222,6 +222,52 @@ class Texts(unittest.TestCase):
         self.assertIn("$1,234.56", self.c("upcoming", amount_cents=123456))
 
 
+class CenterPhone(Base):
+    """Owner rule 2026-12-05: 921 -> (215) 236-5439; ATOB 2 & 3 (2316/2318) -> (844) 708-6824;
+    an unknown center gets a neutral line, never a guessed number."""
+
+    def overdue_3_text(self, loc):
+        self.db.owed = [owed_row(kind="overdue_3", loc=loc, due="2026-10-31")]
+        self.db.facts["i1"] = facts(loc=loc, status="overdue", due_on="2026-10-31")
+        self.tick(loc=loc)
+        return self.ghl.texts()[0]
+
+    def test_921_uses_its_own_number(self):
+        text = self.overdue_3_text(ATOB)
+        self.assertIn("please call us at (215) 236-5439. Thank you.", text)
+        self.assertNotIn("708-6824", text)
+
+    def test_2318_uses_the_844_number(self):
+        text = self.overdue_3_text(ATOB2)
+        self.assertIn("please call us at (844) 708-6824. Thank you.", text)
+        self.assertNotIn("236-5439", text)
+
+    def test_unknown_center_gets_no_phone_at_all(self):
+        text = self.overdue_3_text(QA)
+        self.assertIn("If you have any questions, please reply to this text. Thank you.", text)
+        self.assertNotIn("call us", text)
+        self.assertIsNone(re.search(r"\(\d{3}\) \d{3}-\d{4}", text))
+
+    def test_center_phone_map(self):
+        self.assertEqual("(215) 236-5439", rem.center_phone(ATOB))
+        self.assertEqual("(844) 708-6824", rem.center_phone(ATOB2.upper()))
+        for unknown in (QA, AMT, "", None, "not-a-center"):
+            self.assertIsNone(rem.center_phone(unknown), unknown)
+
+    def test_neutral_line_has_no_forbidden_wording(self):
+        for kind in rem.TEMPLATES:
+            text = rem.compose(kind, parent="Dana", child="Maya", brand="A Touch of Blessings", amount_cents=3000,
+                               due_on="2026-11-06", link="https://x/pay/TOK", phone=None).lower()
+            self.assertNotIn("{", text)
+            for bad in ("stop", "late fee", "fee", "suspend", "terminate", "consequence", "collections"):
+                self.assertNotIn(bad, text, (kind, bad))
+
+    def test_amt_is_still_never_texted(self):
+        self.db.owed = [owed_row(kind="overdue_3", loc=AMT, due="2026-10-31")]
+        self.assertEqual("off", self.tick(loc=AMT)["mode"])
+        self.assertEqual([], self.ghl.posts)
+
+
 class Window(Base):
     def test_hours(self):
         at = lambda h, m=0: datetime(2026, 11, 3, h, m, tzinfo=ET)

@@ -33,7 +33,17 @@ _log = logging.getLogger("daycare_billing_reminders")
 
 QA_LOCATION_ID = daycare_supabase.QA_SANDBOX_LOCATION_ID
 PAY_BASE = "https://www.atouchofblessing.com/pay"
-PHONE_ATOB = "(215) 236-5439"
+PHONE_ATOB = "(215) 236-5439"        # 921 N 18th St (A Touch of Blessings)
+PHONE_ATOB_2 = "(844) 708-6824"      # A Touch of Blessings 2 & 3 (2316/2318 Cecil B. Moore)
+# Owner rule 2026-12-05: each center's own number, keyed by its app center id (the same ids as
+# daycare_ghl.LOCATION_ID_BY_TAG). A center not listed here (QA Sandbox, a new center) gets no phone
+# at all rather than a guessed one. A Mother's Touch is never texted, so it has no entry.
+CENTER_PHONE = {
+    daycare_ghl.LOCATION_ID_BY_TAG["loc-921-n-18th"]: PHONE_ATOB,
+    daycare_ghl.LOCATION_ID_BY_TAG["loc-2318-cecil-b-moore"]: PHONE_ATOB_2,
+}
+ASK_WITH_PHONE = "If you have any questions, please call us at {phone}."
+ASK_NO_PHONE = "If you have any questions, please reply to this text."
 SEND_FROM_HOUR = 9       # 9:00 AM ET, inclusive
 SEND_UNTIL_HOUR = 20     # 8:00 PM ET, exclusive
 INTERVAL = 3600          # box loop: hourly
@@ -68,9 +78,18 @@ def pay_link(token: str) -> str:
     return f"{PAY_BASE}/{token}"
 
 
+def center_phone(location_id) -> str | None:
+    """The center's own phone for a parent text, or None when the center is not known. Pure."""
+    return CENTER_PHONE.get(str(location_id or "").strip().lower())
+
+
 def compose(kind: str, *, parent: str, child: str, brand: str, amount_cents: int, due_on, link: str,
-            phone: str = PHONE_ATOB) -> str:
-    """The reminder text. Pure. Raises KeyError for an unknown kind."""
+            phone: str | None = PHONE_ATOB) -> str:
+    """The reminder text. Pure. Raises KeyError for an unknown kind. phone=None (center unknown)
+    swaps the "call us at" line for a neutral "reply to this text" line: never a guessed number."""
+    template = TEMPLATES[kind]
+    if not phone:
+        template = template.replace(ASK_WITH_PHONE, ASK_NO_PHONE)
     parent = (parent or "").strip()[:30]
     parent = parent if len(parent) > 1 else "there"
     child = (child or "").strip()[:30]
@@ -80,7 +99,7 @@ def compose(kind: str, *, parent: str, child: str, brand: str, amount_cents: int
         date_text = f"{day:%b} {day.day}"
     except ValueError:
         date_text = "the due date"
-    return TEMPLATES[kind].format(
+    return template.format(
         parent=parent, brand=brand, amount="$" + bl._money(amount_cents), date=date_text, link=link,
         phone=phone, whose=whose, Whose=whose[:1].upper() + whose[1:])
 
@@ -178,11 +197,12 @@ def _process_row(session, row, mode, ghl, out, facts, pre, claimed) -> None:
         return
 
     brand = daycare_ghl._brand_link(facts["location_id"])[0]
+    phone = center_phone(facts["location_id"])          # None = center unknown: neutral line, no guess
     child = "" if facts.get("child_ambiguous") else (facts.get("child") or {}).get("first_name", "")
 
     def text_with(link):
         return compose(kind, parent=(facts["guardian"].get("first_name") or ""), child=child, brand=brand,
-                       amount_cents=facts["balance_cents"], due_on=row["due_on"], link=link)
+                       amount_cents=facts["balance_cents"], due_on=row["due_on"], link=link, phone=phone)
 
     # The text and the Stripe page must show the SAME amount. A partial payment lowers the balance but
     # leaves the old Stripe invoice at the old amount, so a stale link is refreshed (live only) first.
