@@ -158,10 +158,18 @@ def _req_key(req):
     return None
 
 
+def paid_ai_off():
+    """FORGE_PAID_AI=0: no paid Anthropic call ever leaves this box (Grok bots do the AI work).
+    Every Anthropic request passes claude_urlopen, so this one switch covers them all."""
+    return os.environ.get("FORGE_PAID_AI", "1").strip() == "0"
+
+
 def ai_blocked(key=None, now=None):
     """True while the breaker is open (hard-down AND probed < _PROBE_SEC ago). Does NOT
     consume the probe, so a loop can skip its whole sweep (GHL reads included) and still
     wake up in time to be the one that probes. key=None -> fleet view."""
+    if paid_ai_off():
+        return True
     try:
         import forge_heartbeat
         gap = _probe_sec()
@@ -224,6 +232,11 @@ def claude_urlopen(req, timeout):
     Re-raises the ORIGINAL exception (HTTPError body unread) so callers' except blocks
     read the real Anthropic message exactly as before. EVERY Anthropic request passes here
     (post_messages, agent_runner, marcus_engine): test_model_policy checks it stays that way."""
+    if paid_ai_off():   # fail fast, no network: same error shape as an open circuit
+        import io
+        msg = f"{_CIRCUIT_MARK} paid AI off (FORGE_PAID_AI=0) — Grok bots do this work now"
+        body = json.dumps({"error": {"type": "circuit_open", "message": msg}}).encode()
+        raise AICircuitOpen(req.full_url, 400, msg, {}, io.BytesIO(body))
     _enforce_model(req)
     _circuit_gate(req)
     for wait in (*_RETRY_BACKOFF, None):
