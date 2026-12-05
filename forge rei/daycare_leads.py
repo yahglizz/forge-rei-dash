@@ -493,8 +493,9 @@ def _grok_needs_human(lead, new):
         if not _atob_lead(lead):
             return False
         import grok_routine_ping
-        return grok_routine_ping.post("lead_needs_human", {
+        return grok_routine_ping.post("need_a_human", {
             "contact_id": lead.get("contactId") or "",
+            "name": _parent_first(lead),
             "first_name": _parent_first(lead),
             "center": lead.get("center") or "",
             "location_id": lead.get("locationId") or "",
@@ -541,8 +542,9 @@ def ping_new_form_leads(st, contacts, now):
                 row = derive(contact, None, [], now)          # pure: no GET
                 if not _atob_lead(row):
                     continue
-                if grok_routine_ping.post("new_form_lead", {
+                if grok_routine_ping.post("website_form_lead", {
                         "contact_id": cid,
+                        "name": _parent_first(row),
                         "first_name": _parent_first(row),
                         "center": row.get("center") or "",
                         "location_id": row.get("locationId") or "",

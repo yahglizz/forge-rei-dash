@@ -175,10 +175,10 @@ def test_needs_human_pings_beside_fresh_alert():
     assert sent == 1 and len(alerts) == 1                           # the owner alert is unchanged
     assert alerts[0][0].startswith("Solomon · Leads — daycare lead needs you: Jordan (921 N 18th St)")
     (call,) = calls
-    assert call["event"] == "lead_needs_human"
+    assert call["event"] == "need_a_human"
     assert (call["url_env"], call["key_env"]) == ("ATOB_GROK_LEADS_URL", "ATOB_GROK_LEADS_KEY")
     p = call["payload"]
-    assert p == {"contact_id": "c1", "first_name": "Jordan", "center": "921 N 18th St",
+    assert p == {"contact_id": "c1", "name": "Jordan", "first_name": "Jordan", "center": "921 N 18th St",
                  "location_id": ATOB_LOC, "reasons": ["pref_call"],
                  "reason_text": dl.REASONS["pref_call"][0],
                  "ghl_url": f"https://app.gohighlevel.com/v2/location/{ATOB_LOC}/contacts/detail/c1"}
@@ -236,13 +236,13 @@ def test_new_form_lead_fires_once():
         assert dl.ping_new_form_leads(st, [contact], NOW) == 1
         assert dl.ping_new_form_leads(st, [contact], NOW + 900) == 0     # deduped
     (call,) = calls
-    assert call["event"] == "new_form_lead"
+    assert call["event"] == "website_form_lead"
     assert (call["url_env"], call["key_env"]) == ("ATOB_GROK_ENROLL_URL", "ATOB_GROK_ENROLL_KEY")
     p = call["payload"]
     assert p["contact_id"] == "c1" and p["first_name"] == "Jordan" and p["center"] == "921 N 18th St"
     assert p["location_id"] == ATOB_LOC and p["ghl_url"].endswith("/contacts/detail/c1")
     assert p["tags"] == sorted(["website-lead", "form-type-new-inquiry", "loc-921-n-18th"])
-    assert set(p) == {"contact_id", "first_name", "center", "location_id", "tags", "ghl_url"}
+    assert set(p) == {"contact_id", "name", "first_name", "center", "location_id", "tags", "ghl_url"}
     for pii in ("Ava", "Smith", "2155550123", "parent@example.com"):
         assert pii not in json.dumps(p), pii
     assert "c1" in st["grokPinged"]
@@ -323,7 +323,7 @@ def test_run_once_wires_new_form_lead():
         dl.run_once(FakeGHL(contacts), now=NOW + 1800, send=lambda *a: None)
     assert st["error"] is None
     assert [(c["event"], c["payload"]["contact_id"]) for c in calls] == [
-        ("new_form_lead", "f1"), ("new_form_lead", "f2")], calls
+        ("website_form_lead", "f1"), ("website_form_lead", "f2")], calls
     assert set(dl._load()["grokPinged"]) == {"f1", "f2"}
     dl.STATE.unlink(missing_ok=True)
 
