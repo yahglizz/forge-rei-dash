@@ -643,6 +643,12 @@ def _contact(client, cid):
     return c if isinstance(c, dict) else {}
 
 
+def drafts_on():
+    """FORGE_DAYCARE_REPLY_DRAFTS=0: no AI drafting here (Grok bots ATOB Customer / Parents draft
+    replies now). The sweep still runs the n8n YES ping. Default 1 = old behaviour."""
+    return os.environ.get("FORGE_DAYCARE_REPLY_DRAFTS", "1").strip() != "0"
+
+
 def ping_watcher(convs, now, post=None):
     """A new parent text runs the n8n Tour Reply Watcher once. This 60 s sweep is free; the
     Watcher's own 15-minute schedule spent 2,880 of a 2,500 monthly execution plan. No parent data
@@ -665,6 +671,7 @@ def ping_watcher(convs, now, post=None):
         st = _load()
         st.update(watcherSeenAt=newest, watcherPingAt=now)
         _save(st)
+    print("[daycare_replies] watcher pinged (n8n Tour Reply Watcher)")
     return True
 
 
@@ -690,26 +697,31 @@ def run_once(client, now=None, drafter=None):
             st.update(lastRunAt=int(now * 1000), error=err)
             _save(st)
         return {"ok": False, "error": err}
-    if drafter is draft_reply and daycare_llm.claude_needed() and review_agent.ai_blocked():
-        # AI circuit open (credits/auth out): skip the whole sweep — no GHL reads, no doomed
-        # Sonnet calls. Not a lane failure (heartbeat stays green); the state says why. A probe
-        # slot reopens every FORGE_AI_PROBE_SEC and the next sweep then tries for real.
-        msg = ("Drafting paused — Anthropic credits/key out (AI circuit open). Resumes on its "
+    convs = client.get("/conversations/search", {
+        "locationId": client.location_id, "limit": 100, "sortBy": "last_message_date"})
+    conv_list = (convs.get("conversations") if isinstance(convs, dict) else None) or []
+    # The n8n YES ping runs FIRST and needs no AI: a parent's tour YES is never lost to an AI outage.
+    pinged = False
+    try:
+        pinged = ping_watcher(conv_list, now)
+    except Exception as e:  # noqa: BLE001 — the Watcher ping never fails the Replies lane
+        print(f"[daycare_replies] watcher ping: {type(e).__name__}")
+    drafts_off = drafter is draft_reply and not drafts_on()
+    if drafts_off or (drafter is draft_reply and daycare_llm.claude_needed() and review_agent.ai_blocked()):
+        # Drafting off (Grok bots ATOB Customer / Parents draft now) or AI circuit open: no paid
+        # AI call, no auto-send. The YES ping above already ran. Not a lane failure.
+        why = "drafts_off" if drafts_off else "ai_down"
+        msg = (None if drafts_off else
+               "Drafting paused — Anthropic credits/key out (AI circuit open). Resumes on its "
                "own once credits are back; no parent texts are lost.")
         with _LOCK:
             st = _load()
             st.update(lastRunAt=int(now * 1000), error=msg,
-                      lastSweep={"drafted": 0, "read": 0, "held": {"ai_down": 1}, "errors": 0})
+                      lastSweep={"drafted": 0, "read": 0, "held": {why: 1}, "errors": 0, "pinged": pinged})
             _save(st)
-        return {"ok": True, "skipped": "ai_down", "error": None}
+        print(f"[daycare_replies] sweep: ping-only ({why}), {len(conv_list)} convs checked, pinged={pinged}")
+        return {"ok": True, "skipped": why, "pinged": pinged, "error": None}
     held, drafted, reads, errors, ai_err = {}, 0, 0, 0, None
-    convs = client.get("/conversations/search", {
-        "locationId": client.location_id, "limit": 100, "sortBy": "last_message_date"})
-    conv_list = (convs.get("conversations") if isinstance(convs, dict) else None) or []
-    try:
-        ping_watcher(conv_list, now)
-    except Exception as e:  # noqa: BLE001 — the Watcher ping never fails the Replies lane
-        print(f"[daycare_replies] watcher ping: {type(e).__name__}")
     with _LOCK:
         drafts = dict(_load().get("drafts") or {})
     for conv in conv_list:
