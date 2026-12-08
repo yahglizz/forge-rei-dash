@@ -295,9 +295,34 @@ class PinAndClosedRouteTests(unittest.TestCase):
             self.assertNotIn(secret, out)
         self.assertIn("Keep your PIN private", out)
 
-    def test_sensitive_routes_closed(self):
-        for path in ("/api/daycare/payroll", "/api/daycare/mail/thread", "/api/daycare/settings"):
-            self.assertTrue(grok_actions._lane_scope("api_get", {"path": path}, "daycare"), path)
+    def test_only_listed_routes_are_open(self):
+        import pathlib
+        import telegram_agent
+        src = (pathlib.Path(__file__).resolve().parent / "connector.py").read_text()
+        closed = ("/api/daycare/payroll", "/api/daycare/staff", "/api/daycare/reports", "/api/daycare/children",
+                  "/api/daycare/mail/thread", "/api/daycare/settings")
+        listed = [(biz, p) for biz, paths in grok_actions.LANE_READS.items() for p in paths]
+        gets = {p for _, p in listed} | set(closed)
+        with mock.patch.object(telegram_agent, "catalog", lambda: {"GET": gets, "POST": set()}):
+            for path in closed:
+                self.assertTrue(grok_actions._lane_scope("api_get", {"path": path}, "daycare"), path)
+            for biz, path in listed:
+                self.assertIn(f'"{path}"', src, f"{path} is not a route in connector.py")
+                self.assertEqual("", grok_actions._lane_scope("api_get", {"path": path}, biz), path)
+
+    def test_pay_fields_removed(self):
+        out = str(grok_actions._lane_clean("/api/daycare/overview", {"staff": [{"hourly_rate": 21.5}]}, "daycare"))
+        self.assertNotIn("21.5", out)
+
+    def test_every_documented_read_is_open(self):
+        import pathlib
+        import re
+        doc = (pathlib.Path(__file__).resolve().parent.parent / "forge-slack" / "GROK_LANE.md").read_text()
+        for act in grok_actions.parse(doc)[1]:
+            if act["do"] == "api_get":
+                path = act["args"]["path"].split("?")[0]
+                self.assertTrue(path in grok_actions.LANE_SHARED
+                                or any(path in v for v in grok_actions.LANE_READS.values()), path)
 
 
 class WordSearchTests(unittest.TestCase):

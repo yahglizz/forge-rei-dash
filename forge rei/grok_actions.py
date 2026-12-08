@@ -55,8 +55,23 @@ READS = ("api_get", "find_people", "route_help")
 # coaching are shared routes too, but not for a lane bot.
 LANE_SHARED = ("/api/brain/search", "/api/brain/note", "/api/brain/recent", "/api/knowledge")
 LANE_HIDE = ("people", "deploys", "shortcuts")   # vault folders a lane never sees (personal, infra, links)
-# Business reads a lane never gets: staff pay, the mailbox, settings, child photos. Its results leave the box.
-LANE_NO = ("/api/daycare/payroll", "/api/daycare/mail", "/api/daycare/settings", "/api/daycare/media")
+# The ONLY business routes a lane may read (main features). Allow list, so a new route stays closed
+# until someone adds it: a lane's results leave the box. Staff, payroll, mail, settings, child records: closed.
+def _routes(prefix, names):
+    return tuple(prefix + n for n in names.split())
+
+
+LANE_READS = {
+    "wholesale": _routes("/api/", "dashboard pipeline conversations messages contacts analytics today "
+                         "scout/summary scout/leads scout/pipeline scout/overview screening/queue screening/report "
+                         "followup/status deals/list deals/get deals/stats buyers/list buyers/match prep/list prep/get "
+                         "toolkit/pipeline/days-in-stage toolkit/contracts/status contract/status"),
+    "daycare": _routes("/api/daycare/", "overview leads pipeline starts calendar replies board billing billing/timeline "
+                       "classrooms locations login-queue ghl/pending-families ghl/health ghl/conversations ghl/thread "
+                       "ghl/contacts family-forms auto-enroll director/brief family/brief family/overview"),
+    "agency": _routes("/api/agency/", "stats clients callsheet ghl/pipeline"),
+}
+_PAY_KEY = re.compile(r"(?i)hourly|pay_?rate|wage|salary|payroll")
 # A login PIN texted to a parent sits in conversation threads (daycare_ghl.login_text: "PIN: 123456").
 _PIN = re.compile(r"(?i)\b(pin|passcode|password)(\W{0,3}(?:is\W{1,3})?)\d{4,10}\b")
 # A brain note (by path) or a knowledge note (by text) naming another business is hidden from a lane.
@@ -375,10 +390,10 @@ def _lane_scope(do, inp, business):
     ok, why = ta.allowed(business, "GET", path)      # scope + DENY + the route must exist
     if not ok:
         return why
-    if any(path == p or path.startswith(p + "/") for p in LANE_NO):
-        return "that route is closed to lane bots"
     if path not in LANE_SHARED and ta.path_business(path) != business:
         return f"a {business} channel reads {business} routes and the brain only"
+    if do == "api_get" and path not in LANE_SHARED and path not in LANE_READS.get(business, ()):
+        return "that route is not on the lane's read list"
     if path == "/api/brain/note":
         q = dict(urllib.parse.parse_qsl(qs))
         q.update(inp.get("query") or {})              # the same merge dash_live.run_tool does
@@ -401,9 +416,10 @@ def _scrub(v):
 
 
 def _no_pins(v):
-    """Login PINs out of anything a lane reads, whatever the route."""
+    """Login PINs and pay fields out of anything a lane reads, whatever the route."""
     if isinstance(v, dict):
-        return {k: "[redacted]" if str(k).lower() in ("pin", "passcode") else _no_pins(x) for k, x in v.items()}
+        return {k: "[redacted]" if str(k).lower() in ("pin", "passcode") or _PAY_KEY.search(str(k)) else _no_pins(x)
+                for k, x in v.items()}
     if isinstance(v, list):
         return [_no_pins(x) for x in v]
     return _PIN.sub(r"\1\2[redacted]", v) if isinstance(v, str) else v
