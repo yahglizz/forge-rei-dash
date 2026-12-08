@@ -221,6 +221,8 @@ def _message(ev):
         if body.get("text"):
             _poster(channel, ev.get("thread_ts"))(body["text"])
         return
+    if (os.environ.get("FORGE_SLACK_AGENT_CHAT") or "1").strip() == "0":
+        return                                  # old agents retired: the Grok bots answer free text now
     _handle_text(text, channel, None if biz in (None, "hq") else biz,
                  ev.get("thread_ts"), slash=False, user=user)
 

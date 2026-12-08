@@ -105,6 +105,13 @@ class LaneTests(unittest.TestCase):
                                             "channel_type": "group"})
         self.assertEqual(self.chats, [("solomon", "how many tours?", f"slack:{DAYCARE}")])
 
+    def test_agent_chat_off_silences_free_text_only(self):
+        ev = {"type": "message", "user": OWNER, "channel": DAYCARE, "ts": "1.2", "text": "director status",
+              "client_msg_id": "cm-2", "channel_type": "group"}
+        with mock.patch.dict(os.environ, {"FORGE_SLACK_AGENT_CHAT": "0"}):
+            slack_inbound.handle_message_event(ev)
+        self.assertEqual(self.chats, [])
+
     def test_app_message_never_owner(self):
         import ace
         with mock.patch.object(ace, "set_mode", side_effect=AssertionError("ace must not change")):
