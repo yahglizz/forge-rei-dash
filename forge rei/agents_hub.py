@@ -202,7 +202,8 @@ def _save(rows):
 GROK_BOTS = {
     "wholesale": {"channel": "#forge-wholesale", "call": "manager",
                   "bots": ["Realestate Manager", "Wholesale Seller Inbox", "Wholesale Underwriter",
-                           "Wholesale Follow-Up", "Wholesale Dispositions"]},
+                           "Wholesale Follow-Up", "Wholesale Dispositions",
+                           "Wholesale Contracts and Closing"]},
     "daycare": {"channel": "#forge-daycare", "call": "director",
                 "bots": ["ATOB Director", "ATOB Parents", "ATOB Customer", "ATOB Payments",
                          "ATOB Marketing", "ATOB Finance Export"]},
