@@ -306,6 +306,8 @@ class PinAndClosedRouteTests(unittest.TestCase):
         with mock.patch.object(telegram_agent, "catalog", lambda: {"GET": gets, "POST": set()}):
             for path in closed:
                 self.assertTrue(grok_actions._lane_scope("api_get", {"path": path}, "daycare"), path)
+            for path in closed:
+                self.assertTrue(grok_actions._lane_scope("route_help", {"path": path}, "daycare"), path)
             for biz, path in listed:
                 self.assertIn(f'"{path}"', src, f"{path} is not a route in connector.py")
                 self.assertEqual("", grok_actions._lane_scope("api_get", {"path": path}, biz), path)

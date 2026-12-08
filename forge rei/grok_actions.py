@@ -392,7 +392,7 @@ def _lane_scope(do, inp, business):
         return why
     if path not in LANE_SHARED and ta.path_business(path) != business:
         return f"a {business} channel reads {business} routes and the brain only"
-    if do == "api_get" and path not in LANE_SHARED and path not in LANE_READS.get(business, ()):
+    if path not in LANE_SHARED and path not in LANE_READS.get(business, ()):   # api_get AND route_help
         return "that route is not on the lane's read list"
     if path == "/api/brain/note":
         q = dict(urllib.parse.parse_qsl(qs))
