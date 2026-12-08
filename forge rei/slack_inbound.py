@@ -264,6 +264,8 @@ def _lane(ev):
         print(f"[slack] lane rate cap channel={channel}", flush=True)
         return
     out = grok_actions.run(acts, source=f"slack-lane:{biz}", business=biz)
+    import agents_hub
+    agents_hub.note_lane(biz)                   # "last heard from" on the Agents page
     ok = slack_io.send(_lane_reply(biz, out), channel=channel, thread_ts=ev.get("thread_ts"))
     print(f"[slack] lane {biz} channel={channel} actions={len(acts)} posted={ok}", flush=True)
 

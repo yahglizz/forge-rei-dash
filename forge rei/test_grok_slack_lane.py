@@ -351,5 +351,21 @@ class WordSearchTests(unittest.TestCase):
         self.assertEqual(res["results"][0]["score"], 1.0)
 
 
+class GrokTeamOnAgentsPage(unittest.TestCase):
+    def test_team_and_last_heard(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import agents_hub
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(agents_hub, "LANE_LAST", Path(tmp) / "last.json"):
+            self.assertIsNone(agents_hub.grok_team("dropship"))
+            self.assertIsNone(agents_hub.grok_team("wholesale")["lastLaneAt"])
+            agents_hub.note_lane("wholesale")
+            self.assertTrue(agents_hub.grok_team("wholesale")["lastLaneAt"])
+            self.assertIsNone(agents_hub.grok_team("daycare")["lastLaneAt"])
+            self.assertEqual(agents_hub.grok_team("daycare")["bots"][0], "ATOB Director")
+
+
 if __name__ == "__main__":
     unittest.main()

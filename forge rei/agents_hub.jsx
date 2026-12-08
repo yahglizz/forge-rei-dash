@@ -386,6 +386,25 @@ function HubConsole({ agent }) {
   return <div style={{ overflowY: "auto", height: "100%", minHeight: 0 }}><Cmp /></div>;
 }
 
+// ── Grok bots (the agents now) ────────────────────────────────────────────────
+function HubGrokBots({ team }) {
+  const bots = Array.isArray(team.bots) ? team.bots : [];
+  const heard = team.lastLaneAt
+    ? (window.timeAgo ? window.timeAgo(team.lastLaneAt) : new Date(team.lastLaneAt).toLocaleString())
+    : "not yet";
+  return <section className="card card-pad">
+    <span className="hub-eyebrow">Your agents</span>
+    <h3 style={{ margin: "4px 0 8px" }}>Grok bots</h3>
+    <div style={{ fontSize: 13, marginBottom: 10 }}>
+      Start a message with <b>{team.call}</b> in <b>{team.channel}</b> to call the lead bot.
+      <div style={{ opacity: .6, marginTop: 3 }}>Last data request from the bots: {heard}</div>
+    </div>
+    {bots.map((name, i) => <div key={name} style={{ padding: "6px 0", borderTop: "1px solid rgba(128,128,128,.2)", fontSize: 13 }}>
+      🤖 <b>{name}</b>{i === 0 ? <span style={{ opacity: .6 }}> · lead</span> : null}
+    </div>)}
+  </section>;
+}
+
 // ── the page ──────────────────────────────────────────────────────────────────
 function HubAgentsPage({ ws }) {
   const [sel, setSel] = useStateHub(null);
@@ -431,7 +450,7 @@ function HubAgentsPage({ ws }) {
       : tab === "coach" ? <HubCoachFeed agent={agent} agents={agents} />
         : <HubConsole agent={agent} />;
 
-  return <div className="hub-layout">
+  const layout = <div className="hub-layout" style={data.grok ? { height: 560, flex: "0 0 auto", marginTop: 10 } : undefined}>
     <HubRail agents={agents} businesses={businesses} sel={agent.id} onSel={(id) => { setSel(id); setTab("chat"); }} />
 
     <section className="card hub-panel" style={{ "--agent-accent": color }}>
@@ -454,6 +473,16 @@ function HubAgentsPage({ ws }) {
         {panel}
       </div>
     </section>
+  </div>;
+
+  if (!data.grok) return layout;
+  // The old FORGE agents stay reachable (their consoles hold live pages) but out of the way.
+  return <div style={{ display: "flex", flexDirection: "column", gap: 12, height: "100%", overflowY: "auto" }}>
+    <HubGrokBots team={data.grok} />
+    <details>
+      <summary style={{ cursor: "pointer", fontSize: 13, opacity: .7 }}>Retired FORGE agents and their consoles</summary>
+      {layout}
+    </details>
   </div>;
 }
 

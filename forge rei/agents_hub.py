@@ -195,6 +195,46 @@ def _save(rows):
         pass
 
 
+# ── Grok bots ─────────────────────────────────────────────────────────────────
+# The Grok Bot app agents that replaced the FORGE agents (owner, 2026-12-08). Names exactly as the
+# Grok Bot app shows them. Display only: they run outside this box and reach it through the Slack
+# lane. A business with no confirmed bot is left out and keeps the old page. First = the lead.
+GROK_BOTS = {
+    "wholesale": {"channel": "#forge-wholesale", "call": "manager",
+                  "bots": ["Realestate Manager", "Wholesale Seller Inbox", "Wholesale Underwriter",
+                           "Wholesale Follow-Up", "Wholesale Dispositions"]},
+    "daycare": {"channel": "#forge-daycare", "call": "director",
+                "bots": ["ATOB Director", "ATOB Parents", "ATOB Customer", "ATOB Payments",
+                         "ATOB Marketing", "ATOB Finance Export"]},
+}
+LANE_LAST = HERE / "marcus_state" / "grok_lane_last.json"
+
+
+def _lane_last():
+    try:
+        return json.loads(LANE_LAST.read_text()) or {}
+    except Exception:  # noqa: BLE001 — missing or torn file = never seen
+        return {}
+
+
+def note_lane(business):
+    """Remember when a business's bots last asked the box for something. Never raises."""
+    try:
+        with _LOCK:
+            seen = _lane_last()
+            seen[business] = int(time.time() * 1000)
+            LANE_LAST.parent.mkdir(parents=True, exist_ok=True)
+            import forge_atomic
+            forge_atomic.atomic_write_json(LANE_LAST, seen)
+    except Exception:  # noqa: BLE001 — a display stamp never breaks the lane
+        pass
+
+
+def grok_team(business):
+    team = GROK_BOTS.get(business or "")
+    return dict(team, lastLaneAt=_lane_last().get(business)) if team else None
+
+
 # ── roster ────────────────────────────────────────────────────────────────────
 def _engine(agent_id):
     """The live engine instance for an agent, or None. Read-only."""
@@ -262,6 +302,7 @@ def roster(business=None):
     has_agents = {a["business"] for a in AGENTS if not a.get("lane")}
     shown = [b for b in BUSINESS if (not business and b in has_agents) or b == business]
     return {"agents": out,
+            "grok": grok_team(business),
             "business": business,
             "businesses": [{"id": b, "label": BUSINESS[b]["label"]} for b in shown],
             "creeds": creeds,
