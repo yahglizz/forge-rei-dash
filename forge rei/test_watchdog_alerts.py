@@ -9,11 +9,13 @@ Run: cd "forge rei" && python3 test_watchdog_alerts.py
 """
 import ast
 import json
+import os
 import tempfile
 import time
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import forge_atomic
 import forge_heartbeat as fh
@@ -51,7 +53,7 @@ def _load(tmp, tg, loops=True, paused=False, sources=(), archived=()):
     assert got == _NAMES, f"connector.py is missing {_NAMES - got}"
     bus = []
     ns = {
-        "time": time, "json": json, "HERE": Path(tmp), "LOOPS_ENABLED": loops,
+        "time": time, "json": json, "os": os, "HERE": Path(tmp), "LOOPS_ENABLED": loops,
         "forge_heartbeat": fh, "forge_atomic": forge_atomic, "telegram_io": tg,
         "agent_bus": types.SimpleNamespace(send=lambda *a, **k: bus.append(a)),
         "forge_ops": types.SimpleNamespace(paused=lambda: paused),
@@ -89,6 +91,15 @@ class AiWatchdogTest(_Tmp):
                      "lastError": "HTTP 400: credit balance <too low>"})
         self.ns = _load(self.tmp, self.tg)
         self.tick = self.ns["_watchdog_ai_tick"]
+
+    def test_quiet_while_paid_ai_is_switched_off(self):
+        tg = FakeTelegram()
+        ns = _load(self.tmp, tg)
+        fh_calls = []
+        ns["forge_heartbeat"] = types.SimpleNamespace(ai_health=lambda: fh_calls.append(1) or {"hard": True})
+        with mock.patch.dict(os.environ, {"FORGE_PAID_AI": "0"}):
+            ns["_watchdog_ai_tick"](T0)
+        self.assertEqual((tg.sent, fh_calls), ([], []))
 
     def test_first_alert_then_quiet_then_still_down_every_24h(self):
         self.tick(T0 + 60_000)

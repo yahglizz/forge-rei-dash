@@ -1996,8 +1996,11 @@ def _watchdog_ai_tick(now=None):
     alert), one recovery on the way back. `alerted`/`alertedAt` live in ai_health.json so a
     restart mid-outage neither re-fires nor resets the 24 h clock. Marked only once Telegram
     accepts (or isn't configured), so a transient Telegram failure retries next tick
-    instead of losing the alert. Never raises."""
+    instead of losing the alert. Quiet while paid AI is switched off on purpose
+    (FORGE_PAID_AI=0). Never raises."""
     try:
+        if os.environ.get("FORGE_PAID_AI", "1").strip() == "0":
+            return
         now = int(now if now is not None else time.time() * 1000)
         ai = forge_heartbeat.ai_health()
         if ai.get("hard"):
