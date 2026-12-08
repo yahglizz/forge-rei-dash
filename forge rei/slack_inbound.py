@@ -17,14 +17,18 @@ Sessions share telegram_io._AGENT_SESS under that namespaced key, so the ✅ res
 Called on slack_io's listener worker threads (the envelope is already acked), so the work
 runs inline. Owner only (SLACK_ALLOWED_USER_IDS); bot posts and any subtype are ignored (no
 reply loops). Only "message" events are handled: app_mention duplicates a channel message.
+Owner text = typed in a Slack client: no app_id / bot_id / bot_profile, and a client_msg_id
+(the Grok Slack app posts AS the owner; its posts carry app_id and only ever reach _lane).
 Not ported: /menu's persistent reply keyboard (Slack has none; its native "/" menu lists the
 registered slash commands instead) and /unbind (unbind = clear SLACK_CHANNEL_<BIZ> / slack.json).
 """
 from __future__ import annotations
 
 import html
+import os
 import re
 import threading
+import time
 
 import slack_io
 
@@ -191,8 +195,15 @@ def handle_message_event(event: dict) -> None:
 
 
 def _message(ev):
-    if ev.get("type") != "message" or ev.get("bot_id") or ev.get("subtype"):
-        return                                  # our own posts, edits, joins: never answer
+    if ev.get("type") != "message" or ev.get("subtype"):
+        return                                  # edits, joins, bot_message: never answer
+    if ev.get("app_id") or ev.get("bot_id") or ev.get("bot_profile"):
+        # An app posted it. The Grok app posts AS the owner (user = owner id, no bot_id), so an app's
+        # message is NEVER the owner's: at most the untrusted Grok lane. Our own posts end here too.
+        _lane(ev)
+        return
+    if not ev.get("client_msg_id"):
+        return                                  # fail closed: only a message typed in a Slack client has one
     user, channel = str(ev.get("user") or ""), str(ev.get("channel") or "")
     text = _clean(ev.get("text"))
     if not text or not channel or not _owner(user):
@@ -212,6 +223,56 @@ def _message(ev):
         return
     _handle_text(text, channel, None if biz in (None, "hq") else biz,
                  ev.get("thread_ts"), slash=False, user=user)
+
+
+# ── the Grok lane: an UNTRUSTED bot (it reads seller/parent text) ─────────────
+LANE_MAX, LANE_WINDOW = 20, 600                 # lane runs per channel per 10 minutes
+LANE_REPLY_CAP = 2500
+_LANE_RUNS = {}                                 # channel -> [run epochs] (guarded by _LANE_LOCK)
+_LANE_LOCK = threading.Lock()
+
+
+def _lane(ev):
+    """A message from the Grok Slack app (app_id == FORGE_GROK_SLACK_APP_ID; unset = lane off) by the
+    owner's user id, in a business channel, with ```action {json}``` blocks: grok_actions.run as a lane
+    (reads in that business + the brain, propose cards, brain_note; nothing else executes). No block =
+    silence. Reply: one compact channel message from our own bot (in a thread only if Grok's was).
+    Logs ids and counts only, never message text."""
+    app = (os.environ.get("FORGE_GROK_SLACK_APP_ID") or "").strip()
+    channel, ts = str(ev.get("channel") or ""), str(ev.get("ts") or "")
+    if not app or str(ev.get("app_id") or "") != app or not channel or not ts:
+        return                                  # another app, our own bot, or the lane is off
+    import agent_gateway
+    if not agent_gateway.is_owner(ev.get("user")):
+        return
+    biz = slack_io.business_of(channel)
+    if biz not in slack_io.BUSINESSES or channel == slack_io.topic_channel(slack_io.AMT_KEY):
+        print(f"[slack] lane skipped: not a business channel channel={channel}", flush=True)
+        return                                  # HQ, DMs, #forge-knowledge, A Mother's Touch: no lane
+    import grok_actions
+    acts = grok_actions.parse(html.unescape(str(ev.get("text") or "")))[1]
+    if not acts or slack_io._envelope_seen((f"lane:{channel}:{ts}",)):
+        return                                  # no action block: silent; a Slack retry: done already
+    now = time.time()
+    with _LANE_LOCK:
+        runs = [t for t in _LANE_RUNS.get(channel, []) if now - t < LANE_WINDOW]
+        full = len(runs) >= LANE_MAX
+        _LANE_RUNS[channel] = runs if full else runs + [now]
+    if full:
+        print(f"[slack] lane rate cap channel={channel}", flush=True)
+        return
+    out = grok_actions.run(acts, source=f"slack-lane:{biz}", business=biz)
+    ok = slack_io.send(_lane_reply(biz, out), channel=channel, thread_ts=ev.get("thread_ts"))
+    print(f"[slack] lane {biz} channel={channel} actions={len(acts)} posted={ok}", flush=True)
+
+
+def _lane_reply(biz, receipts) -> str:
+    """Compact, code-written head first (never "manager"/"director"), no @-mention possible."""
+    head = f"FORGE lane ({biz}): {len(receipts)} action(s)"
+    room = max(200, (LANE_REPLY_CAP - len(head) - 60) // max(1, len(receipts)))
+    body = "\n".join(r if len(r) <= room else r[:room] + " …(cut)" for r in receipts)
+    text = re.sub(r"<[!@#][^>]*>", "", f"{head}\n{body}").replace("@", "(at)")[:LANE_REPLY_CAP]
+    return html.escape(text, quote=False)       # send() reads Telegram-HTML: data stays plain text
 
 
 # ── shared: commands, agent pick, business scope, the turn ────────────────────

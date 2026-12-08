@@ -130,8 +130,10 @@ def search(q):
         return {"results": _proxy_search(q), "mode": "semantic"}
     except Exception:
         pass
-    # Fallback: substring scan over titles + bodies.
-    ql = q.lower()
+    # Fallback: word match over titles + bodies. Ranked: notes with every word first, then more
+    # words matched, then more words in the title. Top 20.
+    # ponytail: reads every note per query; fine for a few hundred notes, an index if it grows.
+    words = list(dict.fromkeys(w for w in re.findall(r"\w+", q.lower()) if len(w) > 1)) or [q.lower()]
     hits = []
     for f in VAULT.rglob("*.md"):
         if any(part in SKIP_DIRS for part in f.parts):
@@ -140,15 +142,17 @@ def search(q):
             text = f.read_text(errors="ignore")
         except Exception:
             continue
-        tl = text.lower()
-        if ql in f.stem.lower() or ql in tl:
-            idx = tl.find(ql)
-            snip = text[max(0, idx - 40): idx + 80].replace("\n", " ") if idx >= 0 else text[:120]
-            hits.append({"path": str(f.relative_to(VAULT)), "title": f.stem,
-                         "snippet": snip.strip(), "score": None})
-        if len(hits) >= 20:
-            break
-    return {"results": hits, "mode": "text"}
+        tl, title = text.lower(), f.stem.lower()
+        have = [w for w in words if w in title or w in tl]
+        if not have:
+            continue
+        idx = next((tl.find(w) for w in have if w in tl), -1)
+        snip = text[max(0, idx - 40): idx + 80].replace("\n", " ") if idx >= 0 else text[:120]
+        rank = (len(have) == len(words), len(have), sum(w in title for w in words))
+        hits.append((rank, {"path": str(f.relative_to(VAULT)), "title": f.stem,
+                            "snippet": snip.strip(), "score": round(len(have) / len(words), 2)}))
+    hits.sort(key=lambda h: h[0], reverse=True)
+    return {"results": [h for _, h in hits[:20]], "mode": "text"}
 
 
 def recent(n=20):

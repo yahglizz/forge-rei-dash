@@ -102,7 +102,8 @@ class RoomTests(unittest.TestCase):
         self.assertIsNone(slack_io.topic_of(DAYCARE))
         self.assertTrue(slack_io.authorized(OWNER, TOURS, None))
         slack_inbound.handle_message_event({"type": "message", "user": OWNER, "channel": TOURS,
-                                            "text": "who is touring this week?", "channel_type": "group"})
+                                            "text": "who is touring this week?", "channel_type": "group",
+                                            "client_msg_id": "cm-1"})
         self.assertEqual(self.chats, [("solomon", "who is touring this week?", f"slack:{TOURS}")])
         with mock.patch.dict(os.environ, {"SLACK_CHANNEL_DAYCARE_STARTING": "CSTART1"}):
             self.assertEqual(slack_io.topic_channel("daycare-starting"), "CSTART1")

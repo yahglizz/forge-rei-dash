@@ -25,7 +25,7 @@ HQ, DAYCARE, WHOLESALE, DM = "CHQ001", "CDAY01", "CWHO01", "DOWNER1"
 
 
 def msg(text, channel=DAYCARE, user=OWNER, **kw):
-    ev = {"type": "message", "user": user, "channel": channel, "text": text, "ts": "5.5",
+    ev = {"type": "message", "user": user, "channel": channel, "text": text, "ts": "5.5", "client_msg_id": "cm-1",
           "channel_type": "im" if channel.startswith("D") else "group"}
     ev.update(kw)
     return ev
