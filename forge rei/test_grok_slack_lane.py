@@ -282,6 +282,24 @@ class LaneTests(unittest.TestCase):
         self.assertEqual(len(self.posts()), slack_inbound.LANE_MAX + 1)
 
 
+class PinAndClosedRouteTests(unittest.TestCase):
+    def setUp(self):
+        global grok_actions
+        import grok_actions
+
+    def test_pins_removed_from_any_lane_read(self):
+        res = {"messages": [{"body": "Your app is ready.\nPIN: 482913\nKeep your PIN private."},
+                            {"body": "your pin is 1234"}], "pin": "999999", "count": 2}
+        out = str(grok_actions._lane_clean("/api/daycare/ghl/thread?id=x", res, "daycare"))
+        for secret in ("482913", "1234", "999999"):
+            self.assertNotIn(secret, out)
+        self.assertIn("Keep your PIN private", out)
+
+    def test_sensitive_routes_closed(self):
+        for path in ("/api/daycare/payroll", "/api/daycare/mail/thread", "/api/daycare/settings"):
+            self.assertTrue(grok_actions._lane_scope("api_get", {"path": path}, "daycare"), path)
+
+
 class WordSearchTests(unittest.TestCase):
     def test_words_ranked_all_first_title_higher(self):
         with tempfile.TemporaryDirectory() as d:
