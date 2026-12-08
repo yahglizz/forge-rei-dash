@@ -568,8 +568,9 @@ def _buttons_for(cls, data):
             [{"text": "\U0001f5d1 Dismiss", "callback_data": f"mdismiss:{pid}"}],
         ]
     if cls == "hot_lead" and conv:
+        # 2026-12-08 owner: Grok bots own wholesale handoffs now, so no "Hand to Marcus"
+        # button. The handoff: callback handler stays for cards already sent.
         return [
-            [{"text": "\U0001f91d Hand to Marcus", "callback_data": f"handoff:{conv}"}],
             [{"text": "\U0001f515 Dismiss", "callback_data": f"scoutdismiss:{conv}"}],
         ]
     if cls == "skill_proposal" and pid:

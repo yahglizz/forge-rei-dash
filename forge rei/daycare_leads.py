@@ -156,6 +156,12 @@ def _tags(contact):
     return {str(t).strip().lower() for t in (contact.get("tags") or [])}
 
 
+def _is_amt(tags):
+    """A Mother's Touch (1923 Cecil B. Moore) is a separate legal entity: `entity-amt` or a 1923
+    `loc-` tag. Used only to keep AMT leads away from the A Touch of Blessings Grok bots."""
+    return "entity-amt" in tags or any(t.startswith("loc-") and "1923" in t for t in tags)
+
+
 def in_hours(now):
     """True inside 8am–9pm America/New_York."""
     return OPEN_HOUR <= datetime.fromtimestamp(now, ET).hour < CLOSE_HOUR
@@ -271,6 +277,8 @@ def derive(contact, messages, tasks, now, kind="form"):
         "historyKnown": known,
         "ghlUrl": (f"https://app.gohighlevel.com/v2/location/{location_id}/contacts/detail/{cid}"
                    if location_id and cid else ""),
+        "locationId": location_id,            # Grok ping: ATOB GHL location check
+        "amt": _is_amt(tags),                 # Grok ping: A Mother's Touch is never pinged
     }
 
 
@@ -452,6 +460,106 @@ def _notify(text, data, key):
         pass
 
 
+# ── Grok routine-webhook pings (2026-12-05) ──────────────────────────────────
+# Paid AI is off here; the owner's Grok bots own lead follow-up and only post Slack approval
+# cards (they never text a family). These pings tell them about a lead. Inert unless
+# FORGE_GROK_PING=1 + the URL/key env vars are set (grok_routine_ping). A Touch of Blessings
+# only: never A Mother's Touch. Payloads carry ids, the parent's FIRST name, center and tags —
+# never a phone, an email or a child's name. Read-only toward GHL. Never raises.
+ATOB_GHL_LOCATION_ID = "4JIvZEmkY5EjTsDRnjBN"   # the A Touch of Blessings GHL sub-account
+GROK_FORM_MIN_AGE = 10 * 60          # let GHL's own 1-minute speed-to-lead text go first
+GROK_FORM_MAX_AGE = 48 * 3600        # older form leads are not "new" any more
+GROK_PINGED_KEEP_DAYS = 7            # prune the once-per-contact dedupe after this
+NEW_INQUIRY_TAG = "form-type-new-inquiry"
+SPAM_ZIP_TAG = "zip-11111"
+
+
+def _parent_first(lead):
+    """The parent's first name for a Grok payload, else "New family" — never the child's name
+    (display_name alone would fall back to "<child>'s family")."""
+    return display_name({"parentName": lead.get("parentName")}, first_only=True)
+
+
+def _atob_lead(lead):
+    """True for an A Touch of Blessings lead row: not AMT, and on the ATOB GHL location when known."""
+    loc = lead.get("locationId") or ""
+    return (not lead.get("amt") and "1923" not in (lead.get("centerTag") or "")
+            and (not loc or loc == ATOB_GHL_LOCATION_ID))
+
+
+def _grok_needs_human(lead, new):
+    """lead_needs_human -> the ATOB leads Grok bot, beside the owner alert. Never raises."""
+    try:
+        if not _atob_lead(lead):
+            return False
+        import grok_routine_ping
+        return grok_routine_ping.post("need_a_human", {
+            "contact_id": lead.get("contactId") or "",
+            "name": _parent_first(lead),
+            "first_name": _parent_first(lead),
+            "center": lead.get("center") or "",
+            "location_id": lead.get("locationId") or "",
+            "reasons": [r["code"] for r in new],
+            "reason_text": "; ".join(r["text"] for r in new),
+            "ghl_url": lead.get("ghlUrl") or "",
+        }, url_env="ATOB_GROK_LEADS_URL", key_env="ATOB_GROK_LEADS_KEY")
+    except Exception as e:  # noqa: BLE001 — a ping never touches the owner alert
+        print(f"[daycare_leads] grok needs-human ping skipped: {type(e).__name__}")
+        return False
+
+
+def _spam_contact(contact, tags):
+    """Test/spam form fills: the zip-11111 tag, or a phone whose last 10 digits are one digit."""
+    digits = "".join(ch for ch in str(contact.get("phone") or "") if ch.isdigit())[-10:]
+    return SPAM_ZIP_TAG in tags or (bool(digits) and len(set(digits)) == 1)
+
+
+def ping_new_form_leads(st, contacts, now):
+    """new_form_lead -> the ATOB enrollment Grok bot, once per contact, for a NEW website
+    inquiry 10 min – 48 h old. 8am–9pm ET only (outside it nothing is recorded, so the lead goes
+    at 8am if still under 48 h). Mutates st["grokPinged"] {contactId: ms}; a failed or inert
+    ping is not recorded, so the next sweep tries again. Returns the number pinged. Never raises."""
+    sent = 0
+    try:
+        stamp = _ms(now)
+        pinged = st.get("grokPinged") if isinstance(st.get("grokPinged"), dict) else {}
+        cutoff = stamp - GROK_PINGED_KEEP_DAYS * 86400 * 1000
+        pinged = {k: v for k, v in pinged.items() if isinstance(v, (int, float)) and v >= cutoff}
+        st["grokPinged"] = pinged
+        if not in_hours(now):
+            return 0
+        import grok_routine_ping
+        for contact in contacts or []:
+            try:
+                cid = str(contact.get("id") or "")
+                tags = _tags(contact)
+                created = _sec(contact.get("dateAdded") or contact.get("createdAt"))
+                if (not cid or cid in pinged or NEW_INQUIRY_TAG not in tags or tags & FAMILY_TAGS
+                        or created is None
+                        or not GROK_FORM_MIN_AGE <= now - created <= GROK_FORM_MAX_AGE
+                        or _spam_contact(contact, tags)):
+                    continue
+                row = derive(contact, None, [], now)          # pure: no GET
+                if not _atob_lead(row):
+                    continue
+                if grok_routine_ping.post("website_form_lead", {
+                        "contact_id": cid,
+                        "name": _parent_first(row),
+                        "first_name": _parent_first(row),
+                        "center": row.get("center") or "",
+                        "location_id": row.get("locationId") or "",
+                        "tags": sorted(tags),
+                        "ghl_url": row.get("ghlUrl") or "",
+                }, url_env="ATOB_GROK_ENROLL_URL", key_env="ATOB_GROK_ENROLL_KEY"):
+                    pinged[cid] = stamp
+                    sent += 1
+            except Exception:  # noqa: BLE001 — one odd contact never stops the rest
+                continue
+    except Exception as e:  # noqa: BLE001 — a ping never loses the sweep
+        print(f"[daycare_leads] grok form-lead ping skipped: {type(e).__name__}")
+    return sent
+
+
 def process_alerts(st, leads, now, send=None):
     """Alert ONCE per lead+reason episode when a lead newly needs a human. 8am–9pm ET only;
     outside the window new episodes are NOT recorded, so they alert at 8am if still open.
@@ -484,6 +592,7 @@ def process_alerts(st, leads, now, send=None):
                  {"type": "daycare_lead", "contactId": lead["contactId"],
                   "reasons": [r["code"] for r in new]},
                  _alert_key(lead, new[0]))
+            _grok_needs_human(lead, new)   # beside the alert, never instead; never raises
             for r in new:
                 alerted[_alert_key(lead, r)] = stamp
             sent += 1
@@ -534,11 +643,14 @@ def _retry_after(e):
         return INTERVAL
 
 
-def collect(client, now):
+def collect(client, now, raw=None):
     """Read the daycare GHL location -> (lead rows, per-lead fetch failures, truncated).
-    GET only. truncated = the contact page cap was hit, so older contacts went unread."""
+    GET only. truncated = the contact page cap was hit, so older contacts went unread.
+    raw: optional list that receives the raw contacts (the Grok new_form_lead ping)."""
     contacts = list(daycare_ghl.iter_contacts(client, max_pages=CONTACT_PAGES,
                                               page_size=PAGE_SIZE))
+    if raw is not None:
+        raw.extend(contacts)
     convs = client.get("/conversations/search", {
         "locationId": client.location_id, "limit": 100, "sortBy": "last_message_date"})
     by_contact = {}
@@ -587,6 +699,7 @@ def run_once(client, now=None, send=None):
     error = None
     leads = failed = backoff = None
     truncated = False
+    raw = []                                      # raw contacts for the Grok form-lead ping
     if client is None or not getattr(client, "configured", False):
         error = "Daycare GHL not configured — add GHL_API_KEY + GHL_LOCATION_ID to daycare.env."
     else:
@@ -594,7 +707,7 @@ def run_once(client, now=None, send=None):
         if now < (held.get("backoffUntil") or 0) / 1000:
             return held       # inside GHL's Retry-After: zero GETs; the 429 error stands
         try:
-            leads, failed, truncated = collect(client, now)
+            leads, failed, truncated = collect(client, now, raw)
         except Exception as e:  # noqa: BLE001 — type + HTTP code only; never a body/token
             code = getattr(e, "code", None)
             error = f"GHL read failed: {type(e).__name__}{f' {code}' if code else ''}"
@@ -618,6 +731,7 @@ def run_once(client, now=None, send=None):
                 process_alerts(st, shown, now, send)
             except Exception as e:  # noqa: BLE001 — an alert failure never loses the sweep
                 error = f"alert failed: {type(e).__name__}"
+            ping_new_form_leads(st, raw, now)     # Grok new_form_lead; never raises
         st["error"] = error          # on failure the previous leads stay, marked stale
         forge_atomic.atomic_write_json(STATE, st)
     print(f"[daycare_leads] sweep: {len(leads) if leads is not None else 'n/a'} leads, "
