@@ -75,9 +75,12 @@ TOPICS = {"daycare": ("alerts", "tours", "quotes", "starting", "enrolled", "paym
 TOPIC_KEYS = tuple(f"{b}-{t}" for b, ts in TOPICS.items() for t in ts)
 AMT_KEY = "daycare-amt"
 KNOWLEDGE_KEY = "knowledge"
-# #forge-logs (env SLACK_CHANNEL_LOGS): system health alerts and the Grok lane's data traffic, so the
-# business channels stay readable. Not a room (no chat, no taps). Unset = everything routes as before.
+# Log channels, so the business channels stay readable. Not rooms (no chat, no taps); unset = old routing.
+# LOGS_KEY (env SLACK_CHANNEL_LOGS): system health alerts. LANE_LOGS: one data channel PER business for
+# the Grok lane, so the channel (never message text) picks the scope and no bot's log holds another
+# business's data. #forge-logs may serve as both LOGS and LOGS_WHOLESALE.
 LOGS_KEY = "logs"
+LANE_LOGS = {"wholesale": "logs-wholesale", "daycare": "logs-daycare"}
 _LOG_KEYS = ("watchdog:", "watchdog-ok:", "sync_stale:", "sync_ok:")     # dedupe_key prefixes
 # Which kind of news a mirrored alert is, by its dedupe_key prefix (the senders' own keys), and the
 # site sub-channel it goes to (None = the site channel itself).
@@ -244,7 +247,7 @@ def site_channel(business, dedupe_key, html_text) -> str | None:
 
 def topic_channel(key) -> str | None:
     """The room's own channel ("daycare-tours"), or None while it has none (bound, then env)."""
-    if key not in TOPIC_KEYS + (AMT_KEY, KNOWLEDGE_KEY, LOGS_KEY) or os.environ.get("SLACK_ONLY_TEST") == "1":
+    if key not in TOPIC_KEYS + (AMT_KEY, KNOWLEDGE_KEY, LOGS_KEY, *LANE_LOGS.values()) or os.environ.get("SLACK_ONLY_TEST") == "1":
         return None
     with _LOCK:
         st = _read("slack.json")

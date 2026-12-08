@@ -228,20 +228,20 @@ def _message(ev):
 
 
 # ── the Grok lane: an UNTRUSTED bot (it reads seller/parent text) ─────────────
-LANE_MAX, LANE_WINDOW = 20, 600                 # lane runs per channel + business per 10 minutes
+LANE_MAX, LANE_WINDOW = 20, 600                 # lane runs per channel per 10 minutes
 LANE_REPLY_CAP = 2500
-_LANE_RUNS = {}                                 # (channel, business) -> [run epochs] (guarded by _LANE_LOCK)
+_LANE_RUNS = {}                                 # channel -> [run epochs] (guarded by _LANE_LOCK)
 _LANE_LOCK = threading.Lock()
 
 
 def _lane(ev):
     """A message from the Grok Slack app (app_id == FORGE_GROK_SLACK_APP_ID; unset = lane off) by the
     owner's user id with ```action {json}``` blocks: grok_actions.run as a lane (reads in one business +
-    the brain, propose cards, brain_note; nothing else executes). In #forge-logs every block names that
-    business ("biz"); in a business channel the channel names it. No block = silence. Reply: one compact
-    message from our own bot, in #forge-logs when it is set (never data in a business channel then), else
-    where the request was; threaded only if Grok's was and the reply stays in that channel.
-    Logs ids and counts only, never message text."""
+    the brain, propose cards, brain_note; nothing else executes). The business comes from the CHANNEL
+    only: a business channel, or that business's own log channel (slack_io.LANE_LOGS). No block =
+    silence. Reply: one compact message from our own bot, in that business's log channel when it has one
+    (no data in the business channel then), else where the request was; threaded only if Grok's was and
+    the reply stays in that channel. Logs ids and counts only, never message text."""
     app = (os.environ.get("FORGE_GROK_SLACK_APP_ID") or "").strip()
     channel, ts = str(ev.get("channel") or ""), str(ev.get("ts") or "")
     if not app or str(ev.get("app_id") or "") != app or not channel or not ts:
@@ -249,37 +249,30 @@ def _lane(ev):
     import agent_gateway
     if not agent_gateway.is_owner(ev.get("user")):
         return
-    logs = slack_io.topic_channel(slack_io.LOGS_KEY)
-    biz = None if channel == logs else slack_io.business_of(channel)
-    if channel != logs and (biz not in slack_io.BUSINESSES or channel == slack_io.topic_channel(slack_io.AMT_KEY)):
+    logs = {b: slack_io.topic_channel(k) for b, k in slack_io.LANE_LOGS.items()}
+    mine = [b for b, c in logs.items() if c == channel]
+    biz = mine[0] if len(mine) == 1 else slack_io.business_of(channel)    # one channel for two = neither
+    if biz not in slack_io.BUSINESSES or channel == slack_io.topic_channel(slack_io.AMT_KEY):
         print(f"[slack] lane skipped: not a business channel channel={channel}", flush=True)
         return                                  # HQ, DMs, #forge-knowledge, A Mother's Touch: no lane
     import grok_actions
     acts = grok_actions.parse(html.unescape(str(ev.get("text") or "")))[1]
     if not acts or slack_io._envelope_seen((f"lane:{channel}:{ts}",)):
         return                                  # no action block: silent; a Slack retry: done already
-    if channel == logs:                         # one business per message, named in every block
-        named = {str(a.get("biz") or "").strip().lower() for a in acts}
-        biz = named.pop() if len(named) == 1 else ""
-        biz = biz if biz in slack_io.BUSINESSES else ""
-    now, key = time.time(), (channel, biz)
+    now = time.time()
     with _LANE_LOCK:
-        runs = [t for t in _LANE_RUNS.get(key, []) if now - t < LANE_WINDOW]
+        runs = [t for t in _LANE_RUNS.get(channel, []) if now - t < LANE_WINDOW]
         full = len(runs) >= LANE_MAX
-        _LANE_RUNS[key] = runs if full else runs + [now]
+        _LANE_RUNS[channel] = runs if full else runs + [now]
     if full:
         print(f"[slack] lane rate cap channel={channel}", flush=True)
-        return
-    to = logs or channel
-    thread = ev.get("thread_ts") if to == channel else None
-    if not biz:
-        slack_io.send('FORGE lane: nothing run. Put the same "biz" (wholesale or daycare) in every block.',
-                      channel=to, thread_ts=thread)
         return
     out = grok_actions.run(acts, source=f"slack-lane:{biz}", business=biz)
     import agents_hub
     agents_hub.note_lane(biz)                   # "last heard from" on the Agents page
-    ok = slack_io.send(_lane_reply(biz, out), channel=to, thread_ts=thread)
+    to = logs.get(biz) or channel
+    ok = slack_io.send(_lane_reply(biz, out), channel=to,
+                       thread_ts=ev.get("thread_ts") if to == channel else None)
     print(f"[slack] lane {biz} channel={channel} reply={to} actions={len(acts)} posted={ok}", flush=True)
 
 

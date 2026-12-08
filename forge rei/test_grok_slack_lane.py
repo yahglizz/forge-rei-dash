@@ -25,7 +25,7 @@ import telegram_io as tg  # noqa: E402
 REAL_RUN_TOOL = dash_live.run_tool
 OWNER, GROK = "UOWNER1", "A08GROK01"
 HQ, DAYCARE, WHOLESALE, AMT = "CHQ001", "CDAY01", "CWHO01", "CAMT01"
-LOGS = "CLOG01"
+LOGS, DLOGS = "CLOG01", "CLOG02"
 GETS = {"/api/scout/summary", "/api/daycare/board", "/api/brain/search", "/api/brain/note",
         "/api/brain/recent", "/api/knowledge", "/api/owner-actions"}
 
@@ -213,41 +213,41 @@ class LaneTests(unittest.TestCase):
                                                        channel=ch, ts=f"30.{i}"))
         self.assertEqual((self.tools, self.posts()), ([], []))
 
-    # #forge-logs ------------------------------------------------------------------------------------
+    # log channels -----------------------------------------------------------------------------------
     def logs_on(self):
-        return mock.patch.dict(os.environ, {"FORGE_GROK_SLACK_APP_ID": GROK, "SLACK_CHANNEL_LOGS": LOGS})
+        return mock.patch.dict(os.environ, {"FORGE_GROK_SLACK_APP_ID": GROK, "SLACK_CHANNEL_LOGS": LOGS,
+                                            "SLACK_CHANNEL_LOGS_WHOLESALE": LOGS,
+                                            "SLACK_CHANNEL_LOGS_DAYCARE": DLOGS})
 
-    def test_logs_channel_block_names_the_business(self):
-        read = {"do": "api_get", "biz": "daycare", "args": {"path": "/api/daycare/board"}}
+    def test_each_log_channel_serves_only_its_business(self):
         with self.logs_on():
-            slack_inbound.handle_message_event(bot(blk(read), channel=LOGS, ts="40.1"))
-        self.assertEqual([t[2] for t in self.tools], ["solomon"])
-        (ch, thread, text), = self.posts()
-        self.assertEqual((ch, thread), (LOGS, None))
-        self.assertIn("FORGE lane (daycare): 1 action(s)", text)
-        self.assertIn("api_get /api/daycare/board\n```{", text)                    # data sits in a code block
+            slack_inbound.handle_message_event(bot(blk({"do": "api_get", "args": {"path": "/api/daycare/board"}}),
+                                                   channel=DLOGS, ts="40.1"))
+            slack_inbound.handle_message_event(bot(blk({"do": "api_get", "args": {"path": "/api/scout/summary"}}),
+                                                   channel=LOGS, ts="40.2"))
+        self.assertEqual([t[2] for t in self.tools], ["solomon", "marcus"])
+        self.assertEqual([p[:2] for p in self.posts()], [(DLOGS, None), (LOGS, None)])
+        self.assertIn("api_get /api/daycare/board\n```{", self.posts()[0][2])        # data sits in a code block
 
-    def test_logs_channel_refuses_missing_mixed_or_unknown_business(self):
-        a = {"do": "api_get", "args": {"path": "/api/brain/recent"}}
+    def test_message_text_never_picks_the_business(self):
         with self.logs_on():
-            for i, text in enumerate((blk(a), blk(a | {"biz": "hq"}),
-                                      blk(a | {"biz": "daycare"}) + blk(a | {"biz": "wholesale"}))):
-                slack_inbound.handle_message_event(bot(text, channel=LOGS, ts=f"41.{i}"))
-        self.assertEqual(self.tools, [])
-        self.assertEqual([(c, "nothing run" in t) for c, _, t in self.posts()], [(LOGS, True)] * 3)
-
-    def test_logs_channel_keeps_the_business_fence(self):
-        with self.logs_on():
-            slack_inbound.handle_message_event(bot(blk({"do": "api_get", "biz": "wholesale",
+            slack_inbound.handle_message_event(bot(blk({"do": "api_get", "biz": "daycare",
                                                         "args": {"path": "/api/daycare/board"}}), channel=LOGS))
         self.assertEqual(self.tools, [])
+        self.assertEqual(self.posts()[0][0], LOGS)
         self.assertIn("refused", self.posts()[0][2])
 
-    def test_business_channel_request_is_answered_in_logs(self):
+    def test_business_channel_request_is_answered_in_its_own_log(self):
         with self.logs_on():
-            slack_inbound.handle_message_event(bot(blk({"do": "api_get", "args": {"path": "/api/scout/summary"}}),
-                                                   thread_ts="9.9"))
-        self.assertEqual([p[:2] for p in self.posts()], [(LOGS, None)])
+            slack_inbound.handle_message_event(bot(blk({"do": "api_get", "args": {"path": "/api/daycare/board"}}),
+                                                   channel=DAYCARE, thread_ts="9.9"))
+        self.assertEqual([p[:2] for p in self.posts()], [(DLOGS, None)])
+
+    def test_one_log_channel_for_two_businesses_runs_nothing(self):
+        with self.logs_on(), mock.patch.dict(os.environ, {"SLACK_CHANNEL_LOGS_DAYCARE": LOGS}):
+            slack_inbound.handle_message_event(bot(blk({"do": "api_get", "args": {"path": "/api/brain/recent"}}),
+                                                   channel=LOGS))
+        self.assertEqual((self.tools, self.posts()), ([], []))
 
     def test_health_alerts_go_to_logs_other_alerts_stay(self):
         with mock.patch.dict(os.environ, {"SLACK_CHANNEL_LOGS": LOGS, "FORGE_CHAT_TRANSPORT": "slack"}):
